@@ -44,7 +44,8 @@ nested to any depth, as shown by `other_folder/another_sub_folder`.
   counted as *skipped* (comment logged).
 - **Files: create-only.** If the destination file already exists it is *skipped* (comment
   logged) and not re-downloaded. Otherwise the contents are fetched from `location` and
-  written to `<dir>/<name>`, counted as *created*.
+  written to `<dir>/<name>`, counted as *created*. A destination that is a symlink
+  (even a broken one) is refused and reported as an error.
 - **Dry-run.** Logs `[dry-run] Would create new media directory …` / `[dry-run] Would
   download contents of file from … to …` and records the create without touching the
   filesystem.

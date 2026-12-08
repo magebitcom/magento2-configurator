@@ -116,6 +116,15 @@ class Media implements ComponentInterface
 
             $newPath = $currentPath . DIRECTORY_SEPARATOR . $node['name'];
 
+            // A symlink here would redirect the write wherever it points, even when dangling.
+            // phpcs:ignore Magento2.Functions.DiscouragedFunction
+            if (is_link($newPath)) {
+                $message = sprintf('Refusing to write media file %s: the destination is a symlink.', $newPath);
+                $this->log->logError($message, $nest);
+                $result->addError($message);
+                return;
+            }
+
             // phpcs:ignore Magento2.Functions.DiscouragedFunction
             if (file_exists($newPath)) {
                 $this->log->logComment(sprintf('File already exists: %s', $newPath), $nest);

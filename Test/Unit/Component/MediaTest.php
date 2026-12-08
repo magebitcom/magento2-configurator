@@ -189,7 +189,9 @@ class MediaTest extends TestCase
         $result = $this->execute(['catalog' => [['name' => '../../escaped.php', 'location' => $source]]]);
 
         $this->assertFalse($result->isSuccessful());
-        $this->assertFileDoesNotExist($this->sandbox . DIRECTORY_SEPARATOR . 'escaped.php');
+        // catalog/../../escaped.php from pub/media lands in pub/.
+        $escaped = $this->sandbox . DIRECTORY_SEPARATOR . 'pub' . DIRECTORY_SEPARATOR . 'escaped.php';
+        $this->assertFileDoesNotExist($escaped);
     }
 
     public function testRejectsFolderNameThatLeavesMediaFolder(): void
@@ -212,6 +214,21 @@ class MediaTest extends TestCase
 
         $this->assertFalse($result->isSuccessful());
         $this->assertFileDoesNotExist($this->mediaPath('catalog/sub/logo.png'));
+    }
+
+    public function testRefusesToWriteThroughSymlinkedDestination(): void
+    {
+        // A dangling symlink at the destination does not "exist", so without a check
+        // the download would be written wherever the link points.
+        $source = $this->createSourceFile('<?php echo "pwned";');
+        $outside = $this->sandbox . DIRECTORY_SEPARATOR . 'outside.php';
+        mkdir($this->mediaPath('catalog'), 0777, true);
+        symlink($outside, $this->mediaPath('catalog/logo.png'));
+
+        $result = $this->execute(['catalog' => [['name' => 'logo.png', 'location' => $source]]]);
+
+        $this->assertFalse($result->isSuccessful());
+        $this->assertFileDoesNotExist($outside);
     }
 
     public function testDryRunRejectsNameThatLeavesMediaFolder(): void
