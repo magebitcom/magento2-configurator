@@ -140,7 +140,9 @@ use `https://` with a valid certificate; any other scheme is refused. Redirects 
 not followed, so use the final URL. The source type comes from the response's
 `Content-Type` (YAML, JSON or CSV) unless the component sets `type:`. A remote source
 that is refused or can't be fetched stops the component even with
-`--ignore-missing-files`, which only skips missing local files. Whoever
+`--ignore-missing-files`, which only skips missing local files. Certificates are
+checked against PHP's CA bundle; for a private certificate authority set
+`openssl.cafile` for the CLI PHP. Whoever
 controls a remote source controls what the configurator applies, including PHP
 templates and admin users, so only use hosts you trust as much as your repository.
 

@@ -721,7 +721,8 @@ class Processor
         if (strtolower((string) $extension) === 'json') {
             return self::SOURCE_JSON;
         }
-        throw new ComponentException(sprintf('Source "%s" does not have a valid file extension.', $source));
+        $message = sprintf('Source "%s" does not have a valid file extension.', $source);
+        throw $this->isSourceRemote($source) ? new RemoteSourceException($message) : new ComponentException($message);
     }
 
     /**
