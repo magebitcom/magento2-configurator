@@ -726,15 +726,12 @@ class Processor
      */
     private function getRemoteContentExtension($source): mixed
     {
-        try {
-            // phpcs:ignore Magento2.Functions.DiscouragedFunction
-            $streamContext = stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
-        } catch (Exception $e) {
-            return '';
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        $headers = get_headers($source, true);
+        if ($headers === false) {
+            throw new ComponentException(sprintf('Could not read remote source "%s".', $source));
         }
 
-        // phpcs:ignore Magento2.Functions.DiscouragedFunction
-        $headers = get_headers($source, 1, $streamContext);
         $contentType = array_key_exists('Content-Type', $headers) ? $headers['Content-Type'] : '';
 
         // Parse the 'extension' from the content type
@@ -750,14 +747,12 @@ class Processor
      */
     public function getRemoteData($source): string|bool
     {
-        try {
-            // phpcs:ignore Magento2.Functions.DiscouragedFunction
-            $streamContext = stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
-        } catch (Exception $e) {
-            return '';
-        }
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
-        $remoteFile = file_get_contents($source, false, $streamContext);
+        $remoteFile = file_get_contents($source);
+        if ($remoteFile === false) {
+            throw new ComponentException(sprintf('Could not read remote source "%s".', $source));
+        }
+
         return $remoteFile;
     }
 
@@ -780,17 +775,16 @@ class Processor
         if ($this->isSourceRemote($source)) {
             try {
                 // phpcs:ignore Magento2.Functions.DiscouragedFunction
-                $streamContext = stream_context_create(['ssl' => [
-                        'verify_peer' => false,
-                        'verify_peer_name' => false
-                    ]
-                ]);
-
-                // phpcs:ignore Magento2.Functions.DiscouragedFunction
-                return fopen($source, 'r', false, $streamContext);
+                $handle = fopen($source, 'r');
             } catch (Exception $ex) {
                 throw new ComponentException("Can't open CSV source for reading: {$ex->getMessage()}");
             }
+
+            if ($handle === false) {
+                throw new ComponentException(sprintf("Can't open CSV source for reading: %s", $source));
+            }
+
+            return $handle;
         }
 
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
