@@ -93,6 +93,27 @@ class ExporterTest extends TestCase
         $this->assertSame($exported, Yaml::parse((string) file_get_contents($absolute)));
     }
 
+    public function testReportsErrorsComponentsRecordOnTheContext(): void
+    {
+        // A component that refuses part of its export (but does not throw) must still
+        // make the sync fail, so the command exits non-zero.
+        $source = 'app/etc/configurator/blocks.yaml';
+        $this->givenMaster(['blocks' => ['sources' => [$source]]]);
+        $this->trackPath($source);
+
+        $component = $this->createMock(ExportableComponentStub::class);
+        $component->method('export')->willReturnCallback(static function (ExportContext $context): array {
+            $context->addError('Not writing footer.html: PHP tag');
+            return ['footer' => []];
+        });
+        $this->componentList->method('getComponent')->willReturn($component);
+
+        $result = $this->exporter->export(['blocks'], true, null, null, false);
+
+        $this->assertCount(1, $result['errors']);
+        $this->assertStringContainsString('Not writing footer.html: PHP tag', $result['errors'][0]);
+    }
+
     public function testFullExportHonoursExplicitOutputPath(): void
     {
         $source = 'app/etc/configurator/customergroups.yaml';

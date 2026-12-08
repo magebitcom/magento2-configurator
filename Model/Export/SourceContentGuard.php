@@ -51,4 +51,44 @@ class SourceContentGuard
 
         return true;
     }
+
+    /**
+     * Whether $path, with symlinks in its existing folders resolved, stays inside $directory.
+     *
+     * @param string $path
+     * @param string $directory
+     * @return bool
+     */
+    public static function isInsideDirectory(string $path, string $directory): bool
+    {
+        $resolvedDirectory = self::resolveExistingPart($directory);
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        $resolvedParent = self::resolveExistingPart(dirname($path));
+
+        return $resolvedParent === $resolvedDirectory
+            || str_starts_with($resolvedParent . '/', rtrim($resolvedDirectory, '/') . '/');
+    }
+
+    /**
+     * Resolve symlinks in the longest existing leading part of a path, keeping the rest as written.
+     *
+     * @param string $path
+     * @return string
+     */
+    private static function resolveExistingPart(string $path): string
+    {
+        $rest = [];
+        $current = rtrim($path, '/');
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        while ($current !== '' && $current !== '.' && realpath($current) === false) {
+            // phpcs:ignore Magento2.Functions.DiscouragedFunction
+            array_unshift($rest, basename($current));
+            // phpcs:ignore Magento2.Functions.DiscouragedFunction
+            $current = dirname($current);
+        }
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        $resolved = $current === '' ? '' : (string) realpath($current);
+
+        return rtrim(rtrim($resolved, '/') . '/' . implode('/', $rest), '/');
+    }
 }

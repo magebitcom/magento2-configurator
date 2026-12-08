@@ -366,6 +366,108 @@ class BlocksTest extends TestCase
         }
     }
 
+    public function testExportAllRecordsRefusalOnTheContext(): void
+    {
+        $block = $this->givenExportBlock('footer-links', '<?php echo `id`; ?>');
+        $collection = $this->givenIterableCollection([$block]);
+        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+
+        $context = new ExportContext([], true, null, true);
+        $this->component->export($context);
+
+        $this->assertNotEmpty($context->getErrors());
+    }
+
+    public function testExportAllKeepsEntryWhenRefusedFileAlreadyExists(): void
+    {
+        // The file at the export path is a PHP template; refusing to overwrite it must
+        // not drop the block from the exported YAML.
+        $identifier = 'configurator-test-' . uniqid();
+        $file = BP . '/app/etc/configurator/Blocks/content/' . $identifier . '.html';
+        $createdDir = !is_dir(dirname($file));
+        if ($createdDir) {
+            mkdir(dirname($file), 0777, true);
+        }
+        file_put_contents($file, '<?= $escaper->escapeHtml("hi") ?>');
+
+        try {
+            $block = $this->givenExportBlock($identifier, 'hi');
+            $collection = $this->givenIterableCollection([$block]);
+            $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+
+            $context = new ExportContext([], true, null, true);
+            $out = $this->component->export($context);
+
+            $this->assertNotEmpty($context->getErrors());
+            $this->assertSame(
+                'app/etc/configurator/Blocks/content/' . $identifier . '.html',
+                $out[$identifier]['block'][0]['source']
+            );
+        } finally {
+            unlink($file);
+            if ($createdDir) {
+                rmdir(dirname($file));
+            }
+        }
+    }
+
+    public function testExportAllSkipsBlockWhoseFolderIsASymlinkLeavingTheExportFolder(): void
+    {
+        $outside = sys_get_temp_dir() . '/configurator-outside-' . uniqid();
+        mkdir($outside);
+        $contentDir = BP . '/app/etc/configurator/Blocks/content';
+        $createdDir = !is_dir($contentDir);
+        if ($createdDir) {
+            mkdir($contentDir, 0777, true);
+        }
+        $link = $contentDir . '/linked-' . uniqid();
+        symlink($outside, $link);
+
+        try {
+            $block = $this->givenExportBlock(basename($link) . '/footer', '<p>x</p>');
+            $collection = $this->givenIterableCollection([$block]);
+            $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+
+            $context = new ExportContext([], true, null, false);
+            $out = $this->component->export($context);
+
+            $this->assertSame([], $out);
+            $this->assertNotEmpty($context->getErrors());
+            $this->assertFileDoesNotExist($outside . '/footer.html');
+        } finally {
+            @unlink($outside . '/footer.html');
+            unlink($link);
+            rmdir($outside);
+            if ($createdDir) {
+                rmdir($contentDir);
+            }
+        }
+    }
+
+    public function testRefreshTrackedRefusesToWriteThroughSymlinkedSource(): void
+    {
+        $outside = sys_get_temp_dir() . '/configurator-outside-' . uniqid() . '.php';
+        $dir = 'var/configurator-test-' . uniqid();
+        mkdir(BP . '/' . $dir, 0777, true);
+        symlink($outside, BP . '/' . $dir . '/tpl-block.html');
+
+        try {
+            $existing = $this->givenRefreshBlock('<p>from db</p>');
+            $collection = $this->givenCollection([$existing]);
+            $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+
+            $context = new ExportContext(['tpl-block' => ['block' => [['source' => $dir . '/tpl-block.html']]]], false);
+            $this->component->export($context);
+
+            $this->assertNotEmpty($context->getErrors());
+            $this->assertFileDoesNotExist($outside);
+        } finally {
+            @unlink($outside);
+            unlink(BP . '/' . $dir . '/tpl-block.html');
+            rmdir(BP . '/' . $dir);
+        }
+    }
+
     public function testRefreshTrackedRewritesOnlyTrackedIdentifiers(): void
     {
         // Refresh mode reads only the tracked identifier, re-pulling DB fields and

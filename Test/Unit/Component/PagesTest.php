@@ -402,6 +402,16 @@ class PagesTest extends TestCase
         $this->assertArrayNotHasKey('content', $entry);
     }
 
+    public function testFullExportRecordsRefusalOnTheContext(): void
+    {
+        $this->givenFullExportPage('about-us', '<?php echo `id`; ?>');
+
+        $context = new ExportContext([], true, null, true);
+        $this->component->export($context);
+
+        $this->assertNotEmpty($context->getErrors());
+    }
+
     public function testRefreshTrackedRewritesFullEntityForTrackedIdentifiers(): void
     {
         // Default-scope tracked entry: lookup resolves an id, and refresh re-pulls the

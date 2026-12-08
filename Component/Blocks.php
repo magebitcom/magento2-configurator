@@ -40,6 +40,13 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
     /** Where a full export writes block content files referenced via `source:`. */
     private const EXPORT_CONTENT_DIR = 'app/etc/configurator/Blocks/content';
 
+    /**
+     * The export in progress, so refused writes can fail the sync.
+     *
+     * @var ExportContext|null
+     */
+    private ?ExportContext $exportContext = null;
+
     protected $viewModelRegistry = null;
 
     public function __construct(
@@ -369,9 +376,14 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
      */
     public function export(ExportContext $context): array
     {
-        return $context->isFullExport()
-            ? $this->exportAll($context->getFilter(), $context->isDryRun())
-            : $this->refreshTracked($context->getExistingData(), $context->isDryRun());
+        $this->exportContext = $context;
+        try {
+            return $context->isFullExport()
+                ? $this->exportAll($context->getFilter(), $context->isDryRun())
+                : $this->refreshTracked($context->getExistingData(), $context->isDryRun());
+        } finally {
+            $this->exportContext = null;
+        }
     }
 
     /**
@@ -470,7 +482,7 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
         $path = BP . '/' . ltrim($source, '/');
 
         if (SourceContentGuard::containsPhp($content)) {
-            $this->log->logError(sprintf(
+            $this->reportExportError(sprintf(
                 'Not writing %s: the database content contains a PHP tag ("<?") and source files run as PHP.'
                 . ' Remove it in the admin or edit the file by hand.',
                 $path
@@ -479,8 +491,14 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
         }
 
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        if (is_link($path)) {
+            $this->reportExportError(sprintf('Not writing %s: it is a symlink.', $path));
+            return false;
+        }
+
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction
         if (is_file($path) && SourceContentGuard::containsPhp((string) file_get_contents($path))) {
-            $this->log->logError(sprintf('Not overwriting %s: it is a PHP template. Edit it by hand.', $path));
+            $this->reportExportError(sprintf('Not overwriting %s: it is a PHP template. Edit it by hand.', $path));
             return false;
         }
 
@@ -503,6 +521,52 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
     }
 
     /**
+     * Whether a full-export `source` path stays inside the export folder.
+     *
+     * Symlinked folders are resolved first. Refusals are reported.
+     *
+     * @param string $source
+     * @return bool
+     */
+    private function isInsideExportFolder(string $source): bool
+    {
+        $path = BP . '/' . $source;
+        if (SourceContentGuard::isInsideDirectory($path, BP . '/' . self::EXPORT_CONTENT_DIR)) {
+            return true;
+        }
+
+        $this->reportExportError(sprintf('Not writing %s: it resolves outside %s.', $path, self::EXPORT_CONTENT_DIR));
+        return false;
+    }
+
+    /**
+     * Whether a `source` file that was not rewritten can still be referenced.
+     *
+     * True for a real file (not a symlink) already at the path, e.g. a PHP template kept as it is.
+     *
+     * @param string $source
+     * @return bool
+     */
+    private function isKeepableSourceFile(string $source): bool
+    {
+        $path = BP . '/' . $source;
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        return is_file($path) && !is_link($path);
+    }
+
+    /**
+     * Log an export problem and record it on the export in progress so the sync fails.
+     *
+     * @param string $message
+     * @return void
+     */
+    private function reportExportError(string $message): void
+    {
+        $this->log->logError($message);
+        $this->exportContext?->addError($message);
+    }
+
+    /**
      * Dump every CMS block into the source format, one entry per block grouped by
      * identifier. Content is exported inline. Store codes are resolved from the
      * block's store ids; default scope (store id 0) yields no `stores` key.
@@ -521,7 +585,7 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
         foreach ($collection as $block) {
             $identifier = (string) $block->getIdentifier();
             if (!SourceContentGuard::isContainedRelativePath($identifier)) {
-                $this->log->logError(sprintf(
+                $this->reportExportError(sprintf(
                     'Skipping block "%s": its identifier cannot be used as a file name.',
                     $identifier
                 ));
@@ -531,7 +595,13 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
             // Content is written to an external .html file and referenced via
             // `source:`, never inlined into the YAML.
             $source = self::EXPORT_CONTENT_DIR . '/' . $identifier . '.html';
-            if (!$this->writeSourceContent($source, (string) $block->getContent(), $dryRun)) {
+            if (!$this->isInsideExportFolder($source)) {
+                continue;
+            }
+            if (!$this->writeSourceContent($source, (string) $block->getContent(), $dryRun)
+                && !$this->isKeepableSourceFile($source)
+            ) {
+                // Nothing usable at the path: leave the block out rather than point at a missing file.
                 continue;
             }
 

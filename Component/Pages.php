@@ -50,6 +50,13 @@ class Pages implements ComponentInterface, ExportableComponentInterface
     private const EXPORT_CONTENT_DIR = 'app/etc/configurator/Pages/content';
 
     /**
+     * The export in progress, so refused writes can fail the sync.
+     *
+     * @var ExportContext|null
+     */
+    private ?ExportContext $exportContext = null;
+
+    /**
      * CMS page fields written back to source on export, in source-file order.
      * `content` is the rendered output of a `source` template on import, so when an
      * entry tracks `source` we never overwrite it with the stored content.
@@ -448,9 +455,14 @@ class Pages implements ComponentInterface, ExportableComponentInterface
      */
     public function export(ExportContext $context): array
     {
-        return $context->isFullExport()
-            ? $this->exportAll($context->getFilter(), $context->isDryRun())
-            : $this->refreshTracked($context->getExistingData(), $context->getFilter(), $context->isDryRun());
+        $this->exportContext = $context;
+        try {
+            return $context->isFullExport()
+                ? $this->exportAll($context->getFilter(), $context->isDryRun())
+                : $this->refreshTracked($context->getExistingData(), $context->getFilter(), $context->isDryRun());
+        } finally {
+            $this->exportContext = null;
+        }
     }
 
     /**
@@ -581,7 +593,7 @@ class Pages implements ComponentInterface, ExportableComponentInterface
         $path = BP . '/' . ltrim($source, '/');
 
         if (SourceContentGuard::containsPhp($content)) {
-            $this->log->logError(sprintf(
+            $this->reportExportError(sprintf(
                 'Not writing %s: the database content contains a PHP tag ("<?") and source files run as PHP.'
                 . ' Remove it in the admin or edit the file by hand.',
                 $path
@@ -590,8 +602,14 @@ class Pages implements ComponentInterface, ExportableComponentInterface
         }
 
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        if (is_link($path)) {
+            $this->reportExportError(sprintf('Not writing %s: it is a symlink.', $path));
+            return false;
+        }
+
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction
         if (is_file($path) && SourceContentGuard::containsPhp((string) file_get_contents($path))) {
-            $this->log->logError(sprintf('Not overwriting %s: it is a PHP template. Edit it by hand.', $path));
+            $this->reportExportError(sprintf('Not overwriting %s: it is a PHP template. Edit it by hand.', $path));
             return false;
         }
 
@@ -611,6 +629,52 @@ class Pages implements ComponentInterface, ExportableComponentInterface
         $this->log->logInfo(sprintf('Wrote source content to %s', $path));
 
         return true;
+    }
+
+    /**
+     * Whether a full-export `source` path stays inside the export folder.
+     *
+     * Symlinked folders are resolved first. Refusals are reported.
+     *
+     * @param string $source
+     * @return bool
+     */
+    private function isInsideExportFolder(string $source): bool
+    {
+        $path = BP . '/' . $source;
+        if (SourceContentGuard::isInsideDirectory($path, BP . '/' . self::EXPORT_CONTENT_DIR)) {
+            return true;
+        }
+
+        $this->reportExportError(sprintf('Not writing %s: it resolves outside %s.', $path, self::EXPORT_CONTENT_DIR));
+        return false;
+    }
+
+    /**
+     * Whether a `source` file that was not rewritten can still be referenced.
+     *
+     * True for a real file (not a symlink) already at the path, e.g. a PHP template kept as it is.
+     *
+     * @param string $source
+     * @return bool
+     */
+    private function isKeepableSourceFile(string $source): bool
+    {
+        $path = BP . '/' . $source;
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        return is_file($path) && !is_link($path);
+    }
+
+    /**
+     * Log an export problem and record it on the export in progress so the sync fails.
+     *
+     * @param string $message
+     * @return void
+     */
+    private function reportExportError(string $message): void
+    {
+        $this->log->logError($message);
+        $this->exportContext?->addError($message);
     }
 
     /**
@@ -639,7 +703,7 @@ class Pages implements ComponentInterface, ExportableComponentInterface
             $identifier = (string) $row['identifier'];
             $pageId = (int) $row['page_id'];
             if (!SourceContentGuard::isContainedRelativePath($identifier)) {
-                $this->log->logError(sprintf(
+                $this->reportExportError(sprintf(
                     'Skipping page "%s": its identifier cannot be used as a file name.',
                     $identifier
                 ));
@@ -664,7 +728,13 @@ class Pages implements ComponentInterface, ExportableComponentInterface
             }
 
             $source = self::EXPORT_CONTENT_DIR . '/' . $identifier . '.html';
-            if (!$this->writeSourceContent($source, (string) $page->getData('content'), $dryRun)) {
+            if (!$this->isInsideExportFolder($source)) {
+                continue;
+            }
+            if (!$this->writeSourceContent($source, (string) $page->getData('content'), $dryRun)
+                && !$this->isKeepableSourceFile($source)
+            ) {
+                // Nothing usable at the path: leave the page out rather than point at a missing file.
                 continue;
             }
             $entry['source'] = $source;
