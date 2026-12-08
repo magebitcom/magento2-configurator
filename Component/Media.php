@@ -217,8 +217,24 @@ class Media implements ComponentInterface
         $this->log->logInfo(sprintf('Downloading contents of file from %s', $node['location']), $nest);
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
         $fileContents = file_get_contents($node['location']);
+        // Create the file exclusively: fails instead of following a symlink created after the checks above.
+        try {
+            // phpcs:ignore Magento2.Functions.DiscouragedFunction
+            $handle = fopen($path, 'x');
+        } catch (\Throwable $e) {
+            // Magento turns the PHP warning into an exception.
+            $handle = false;
+        }
+        if ($handle === false) {
+            $message = sprintf('Could not create media file %s: it appeared or was replaced during the run.', $path);
+            $this->log->logError($message, $nest);
+            $result->addError($message);
+            return;
+        }
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction, Magento2.Exceptions.TryProcessSystemResources
+        fwrite($handle, (string) $fileContents);
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
-        file_put_contents($path, $fileContents);
+        fclose($handle);
         $this->log->logInfo(sprintf('Created new file: %s', $path), $nest);
         $this->registerMediaGalleryAsset($path, $nest);
         $result->recordCreated();
