@@ -661,6 +661,14 @@ class Processor
      */
     private function canParseAndProcess($source): bool
     {
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        $scheme = strtolower((string) parse_url((string) $source, PHP_URL_SCHEME));
+        if ($this->isSourceRemote($source) && $scheme !== 'https') {
+            throw new ComponentException(
+                sprintf('Remote source "%s" must use https://.', $source)
+            );
+        }
+
         $path = BP . '/' . $source;
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
         if ($this->isSourceRemote($source) === false && !file_exists($path)) {

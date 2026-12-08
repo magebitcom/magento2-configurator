@@ -135,6 +135,11 @@ config:
 
 When no `mode` is set the default is **`create`**.
 
+A source can also be a remote URL (`sources: [ https://… ]`). Remote sources must
+use `https://` with a valid certificate; any other scheme is refused. Whoever
+controls a remote source controls what the configurator applies, including PHP
+templates and admin users, so only use hosts you trust as much as your repository.
+
 **Versioning** forces an update even in create mode:
 - **Per-entity** — add `version: <n>` to an entity in its source file (supported
   where the data shape has per-entity nodes: config values, blocks, pages,

@@ -280,6 +280,31 @@ class ProcessorTest extends TestCase
         $this->assertTrue($this->processor->getRunResult()->isSuccessful());
     }
 
+    #[\PHPUnit\Framework\Attributes\DataProvider('nonHttpsRemoteSources')]
+    public function testRunComponentRejectsRemoteSourceWithoutHttps(string $source): void
+    {
+        $component = $this->createMock(ComponentInterface::class);
+        $component->method('execute')->willReturnCallback(static function (ComponentContext $context) {
+            $context->getData();
+            return new ComponentResult();
+        });
+        $this->componentList->method('getComponent')->willReturn($component);
+
+        $this->expectException(ComponentException::class);
+        $this->expectExceptionMessage('must use https://');
+
+        $this->processor->runComponent('config', ['sources' => [$source]]);
+    }
+
+    public static function nonHttpsRemoteSources(): array
+    {
+        return [
+            'http' => ['http://example.test/config.yaml'],
+            'ftp' => ['ftp://example.test/config.yaml'],
+            'file' => ['file:///etc/passwd'],
+        ];
+    }
+
     /**
      * Stub a component that asserts the context the processor builds (mode +
      * dry-run) and returns the given result.
