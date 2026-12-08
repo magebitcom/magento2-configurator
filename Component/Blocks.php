@@ -19,6 +19,7 @@ use Exception;
 use Magebit\Configurator\Model\ComponentContext;
 use Magebit\Configurator\Model\ComponentResult;
 use Magebit\Configurator\Model\Export\ExportContext;
+use Magebit\Configurator\Model\Export\SourceContentGuard;
 use Magebit\Configurator\Model\Reconciliation\ReconciliationGate;
 use Magebit\Configurator\Model\Reconciliation\ReconciliationRequest;
 use Magento\Cms\Api\BlockRepositoryInterface;
@@ -458,14 +459,34 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
     /**
      * Write content into a `source` file (path relative to the Magento base dir),
      * creating the directory/file if needed. No-op (logged) during a dry run.
+     *
+     * Source files are included as PHP on the next run, so content holding a PHP
+     * tag is never written, and an existing PHP template is never overwritten.
+     *
+     * @return bool false when the write was refused
      */
-    private function writeSourceContent(string $source, string $content, bool $dryRun): void
+    private function writeSourceContent(string $source, string $content, bool $dryRun): bool
     {
         $path = BP . '/' . ltrim($source, '/');
 
+        if (SourceContentGuard::containsPhp($content)) {
+            $this->log->logError(sprintf(
+                'Not writing %s: the database content contains a PHP tag ("<?") and source files run as PHP.'
+                . ' Remove it in the admin or edit the file by hand.',
+                $path
+            ));
+            return false;
+        }
+
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        if (is_file($path) && SourceContentGuard::containsPhp((string) file_get_contents($path))) {
+            $this->log->logError(sprintf('Not overwriting %s: it is a PHP template. Edit it by hand.', $path));
+            return false;
+        }
+
         if ($dryRun) {
             $this->log->logInfo(sprintf('[dry-run] Would write source content to %s', $path));
-            return;
+            return true;
         }
 
         $dir = dirname($path);
@@ -477,6 +498,8 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
         file_put_contents($path, $content);
         $this->log->logInfo(sprintf('Wrote source content to %s', $path));
+
+        return true;
     }
 
     /**
@@ -497,11 +520,20 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
         $out = [];
         foreach ($collection as $block) {
             $identifier = (string) $block->getIdentifier();
+            if (!SourceContentGuard::isContainedRelativePath($identifier)) {
+                $this->log->logError(sprintf(
+                    'Skipping block "%s": its identifier cannot be used as a file name.',
+                    $identifier
+                ));
+                continue;
+            }
 
             // Content is written to an external .html file and referenced via
             // `source:`, never inlined into the YAML.
             $source = self::EXPORT_CONTENT_DIR . '/' . $identifier . '.html';
-            $this->writeSourceContent($source, (string) $block->getContent(), $dryRun);
+            if (!$this->writeSourceContent($source, (string) $block->getContent(), $dryRun)) {
+                continue;
+            }
 
             $definition = [
                 'title' => $block->getTitle(),

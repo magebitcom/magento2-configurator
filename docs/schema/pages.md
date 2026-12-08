@@ -78,6 +78,11 @@ becomes the page content.
   `app/etc/configurator/Pages/content/<identifier>.html` and the YAML entry references
   it via `source:` (never inlined as `content:`). When the component isn't wired in
   `master.yaml`, the export still runs and defaults to `app/etc/configurator/Pages/pages.yaml`.
+  Because `source` files run as PHP, the sync never writes database content that
+  contains a PHP tag (`<?`) and never overwrites a `source` file that is a PHP
+  template; both are logged as errors and the file is left as it is. A page whose
+  identifier can't be used as a file name (for example one containing `..`) is
+  skipped by `--all`.
 - **Removal.** `remove: true` on a definition deletes the matching page via the
   page repository, in either mode, and records it as *removed* in the run summary.
   A page that does not exist is recorded as *skipped* (no error). Dry-run logs
