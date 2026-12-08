@@ -321,6 +321,32 @@ class ProcessorTest extends TestCase
         ]);
     }
 
+    public function testJsonSourceWithTopLevelObjectIsParsedAsArray(): void
+    {
+        $relative = 'var/configurator-test-' . uniqid() . '.json';
+        if (!is_dir(BP . '/var')) {
+            mkdir(BP . '/var', 0777, true);
+        }
+        file_put_contents(BP . '/' . $relative, '{"group": {"name": "VIP"}}');
+
+        $seen = null;
+        $component = $this->createMock(ComponentInterface::class);
+        $component->method('execute')->willReturnCallback(static function (ComponentContext $context) use (&$seen) {
+            $seen = $context->getData();
+            return new ComponentResult();
+        });
+        $this->componentList->method('getComponent')->willReturn($component);
+
+        try {
+            $this->processor->runComponent('config', ['sources' => [$relative]]);
+        } finally {
+            unlink(BP . '/' . $relative);
+        }
+
+        $this->assertTrue($this->processor->getRunResult()->isSuccessful());
+        $this->assertSame(['group' => ['name' => 'VIP']], $seen);
+    }
+
     public function testIgnoreMissingFilesDoesNotSkipRefusedRemoteSource(): void
     {
         // The flag is for missing local files; a remote source refused for security

@@ -892,7 +892,7 @@ class Processor
      */
     private function parseJsonData($source): mixed
     {
-        return json_decode((string) $source);
+        return json_decode((string) $source, true);
     }
 
     /**
