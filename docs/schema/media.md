@@ -8,18 +8,18 @@ Recreates a media folder tree under `pub/media` and downloads remote files into 
 wysiwyg:
   -
     name: placeholder.gif
-    location: http://placehold.it/350x150
+    location: https://placehold.co/350x150
   -
     name: placeholder2.gif
-    location: http://placehold.it/350x550
+    location: https://placehold.co/350x550
 other_folder:
   another_sub_folder:
     -
       name: placeholder1.gif
-      location: http://placehold.it/350x150
+      location: https://placehold.co/350x150
     -
       name: placeholder2.gif
-      location: http://placehold.it/350x550
+      location: https://placehold.co/350x550
 ```
 
 The structure is recursive. Any **non-numeric** key is treated as a directory name
@@ -31,11 +31,11 @@ nested to any depth, as shown by `other_folder/another_sub_folder`.
 
 | Path | Required | Type | Notes |
 |------|----------|------|-------|
-| *(top level)* | yes | map | Each key is a directory name created directly under `pub/media`. |
+| *(top level)* | yes | map | Each key is a directory name created directly under `pub/media`. Directory keys follow the same single-name rule as `name`. |
 | `<dir>` | — | map or list | A map nests further directories; a list holds file entries. |
 | `<dir>[]` | — | map | A list item describes a single file to download. |
-| `<dir>[].name` | yes | string | Destination file name within the current directory. Missing `name` raises an error for that item (logged, item skipped). |
-| `<dir>[].location` | yes | string | Source the file is fetched from via `file_get_contents` (any URL or path PHP can read). Missing `location` raises an error for that item (logged, item skipped). |
+| `<dir>[].name` | yes | string | Destination file name within the current directory. Must be a single file name: names that are empty, `.`, `..`, or contain `/`, `\` or a null byte are refused (logged and reported as an error). Missing `name` raises an error for that item (logged, item skipped). |
+| `<dir>[].location` | yes | string | Source the file is fetched from via `file_get_contents` (any URL or path PHP can read). Prefer `https://`: a file fetched over plain `http://` can be swapped in transit. Missing `location` raises an error for that item (logged, item skipped). |
 
 ## Behaviour
 
