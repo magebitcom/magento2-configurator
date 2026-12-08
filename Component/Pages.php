@@ -651,21 +651,6 @@ class Pages implements ComponentInterface, ExportableComponentInterface
     }
 
     /**
-     * Whether a `source` file that was not rewritten can still be referenced.
-     *
-     * True for a real file (not a symlink) already at the path, e.g. a PHP template kept as it is.
-     *
-     * @param string $source
-     * @return bool
-     */
-    private function isKeepableSourceFile(string $source): bool
-    {
-        $path = BP . '/' . $source;
-        // phpcs:ignore Magento2.Functions.DiscouragedFunction
-        return is_file($path) && !is_link($path);
-    }
-
-    /**
      * Log an export problem and record it on the export in progress so the sync fails.
      *
      * @param string $message
@@ -731,10 +716,8 @@ class Pages implements ComponentInterface, ExportableComponentInterface
             if (!$this->isInsideExportFolder($source)) {
                 continue;
             }
-            if (!$this->writeSourceContent($source, (string) $page->getData('content'), $dryRun)
-                && !$this->isKeepableSourceFile($source)
-            ) {
-                // Nothing usable at the path: leave the page out rather than point at a missing file.
+            if (!$this->writeSourceContent($source, (string) $page->getData('content'), $dryRun)) {
+                // Reported on the context, so the sync leaves the exported YAML untouched.
                 continue;
             }
             $entry['source'] = $source;

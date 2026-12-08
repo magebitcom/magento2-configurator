@@ -81,8 +81,8 @@ becomes the page content.
   Because `source` files run as PHP, the sync never writes database content that
   contains a PHP tag (`<?`) and never overwrites a `source` file that is a PHP
   template, nor writes through a symlink; each case is reported as an error, the
-  file is left as it is, and the sync exits non-zero. With `--all`, an entry whose
-  file is left as it is keeps its `source:` reference. A page whose identifier can't
+  file is left as it is, and the sync exits non-zero without rewriting the YAML file,
+  so no tracked entry is lost. A page whose identifier can't
   be used as a file name (for example one containing `..`), or whose file would land
   outside the content folder through a symlinked folder, is skipped by `--all`.
 - **Removal.** `remove: true` on a definition deletes the matching page via the

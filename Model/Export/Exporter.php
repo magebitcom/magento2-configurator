@@ -143,7 +143,9 @@ class Exporter
                 ?? (isset($sources[0]) ? $this->resolvePath((string) $sources[0]) : $this->defaultTarget($alias));
             $context = new ExportContext([], true, $filter, $dryRun);
             $data = $component->export($context);
-            $this->collectContextErrors($alias, $context, $errors);
+            if ($this->collectContextErrors($alias, $context, $target, $errors)) {
+                return [];
+            }
             $this->writeFile($target, $data, $dryRun);
             return [$target];
         }
@@ -155,7 +157,9 @@ class Exporter
             $existing = $this->parseFile($path);
             $context = new ExportContext($existing, false, $filter, $dryRun);
             $data = $component->export($context);
-            $this->collectContextErrors($alias, $context, $errors);
+            if ($this->collectContextErrors($alias, $context, $path, $errors)) {
+                continue;
+            }
             $this->writeFile($path, $data, $dryRun);
             $written[] = $path;
         }
@@ -166,16 +170,34 @@ class Exporter
     /**
      * Append the problems a component recorded on its context, prefixed with its alias.
      *
+     * An export with problems is incomplete, so its target file is left as it is.
+     *
      * @param string $alias
      * @param ExportContext $context
+     * @param string $target
      * @param string[] $errors
-     * @return void
+     * @return bool true when there were problems and the target must not be written
      */
-    private function collectContextErrors(string $alias, ExportContext $context, array &$errors): void
-    {
+    private function collectContextErrors(
+        string $alias,
+        ExportContext $context,
+        string $target,
+        array &$errors
+    ): bool {
+        if ($context->getErrors() === []) {
+            return false;
+        }
+
         foreach ($context->getErrors() as $error) {
             $errors[] = sprintf('[%s] %s', $alias, $error);
         }
+        $this->log->logError(sprintf(
+            '[%s] Not writing %s: the export is incomplete; it is left as it was.',
+            $alias,
+            $target
+        ));
+
+        return true;
     }
 
     /**

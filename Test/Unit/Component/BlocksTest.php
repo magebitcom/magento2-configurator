@@ -378,39 +378,6 @@ class BlocksTest extends TestCase
         $this->assertNotEmpty($context->getErrors());
     }
 
-    public function testExportAllKeepsEntryWhenRefusedFileAlreadyExists(): void
-    {
-        // The file at the export path is a PHP template; refusing to overwrite it must
-        // not drop the block from the exported YAML.
-        $identifier = 'configurator-test-' . uniqid();
-        $file = BP . '/app/etc/configurator/Blocks/content/' . $identifier . '.html';
-        $createdDir = !is_dir(dirname($file));
-        if ($createdDir) {
-            mkdir(dirname($file), 0777, true);
-        }
-        file_put_contents($file, '<?= $escaper->escapeHtml("hi") ?>');
-
-        try {
-            $block = $this->givenExportBlock($identifier, 'hi');
-            $collection = $this->givenIterableCollection([$block]);
-            $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
-
-            $context = new ExportContext([], true, null, true);
-            $out = $this->component->export($context);
-
-            $this->assertNotEmpty($context->getErrors());
-            $this->assertSame(
-                'app/etc/configurator/Blocks/content/' . $identifier . '.html',
-                $out[$identifier]['block'][0]['source']
-            );
-        } finally {
-            unlink($file);
-            if ($createdDir) {
-                rmdir(dirname($file));
-            }
-        }
-    }
-
     public function testExportAllSkipsBlockWhoseFolderIsASymlinkLeavingTheExportFolder(): void
     {
         $outside = sys_get_temp_dir() . '/configurator-outside-' . uniqid();

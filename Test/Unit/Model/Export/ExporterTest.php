@@ -114,6 +114,36 @@ class ExporterTest extends TestCase
         $this->assertStringContainsString('Not writing footer.html: PHP tag', $result['errors'][0]);
     }
 
+    #[\PHPUnit\Framework\Attributes\DataProvider('exportModes')]
+    public function testLeavesTargetFileUntouchedWhenComponentReportsErrors(bool $full): void
+    {
+        // An export with refusals is incomplete; writing it would drop entries from
+        // the tracked YAML, so the existing file must stay as it is.
+        $source = 'app/etc/configurator/blocks.yaml';
+        $this->givenMaster(['blocks' => ['sources' => [$source]]]);
+        $absolute = $this->trackPath($source);
+        $existing = "footer:\n  block:\n    - { source: app/design/footer.phtml }\n";
+        file_put_contents($absolute, $existing);
+
+        $component = $this->createMock(ExportableComponentStub::class);
+        $component->method('export')->willReturnCallback(static function (ExportContext $context): array {
+            $context->addError('Not writing footer.html: PHP tag');
+            return [];
+        });
+        $this->componentList->method('getComponent')->willReturn($component);
+
+        $result = $this->exporter->export(['blocks'], $full, null, null, false);
+
+        $this->assertNotEmpty($result['errors']);
+        $this->assertSame([], $result['written']);
+        $this->assertStringEqualsFile($absolute, $existing);
+    }
+
+    public static function exportModes(): array
+    {
+        return ['full export' => [true], 'refresh' => [false]];
+    }
+
     public function testFullExportHonoursExplicitOutputPath(): void
     {
         $source = 'app/etc/configurator/customergroups.yaml';
