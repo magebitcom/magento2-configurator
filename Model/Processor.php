@@ -16,6 +16,7 @@ use Magebit\Configurator\Api\ComponentMode;
 use Magebit\Configurator\Api\LoggerInterface;
 use Magebit\Configurator\Api\VersionManagementInterface;
 use Magebit\Configurator\Exception\ComponentException;
+use Magebit\Configurator\Exception\RemoteSourceException;
 use Magebit\Configurator\Model\ComponentContext;
 use Magebit\Configurator\Model\ComponentResult;
 use Exception;
@@ -359,7 +360,7 @@ class Processor
                             $sourceVersion
                         );
                     } catch (ComponentException $e) {
-                        if ($this->isIgnoreMissingFiles() === true) {
+                        if ($this->isIgnoreMissingFiles() === true && !$e instanceof RemoteSourceException) {
                             $this->log->logInfo("Skipping source {$source}: {$e->getMessage()}");
                             $skippedSource = true;
                             continue;
@@ -420,7 +421,7 @@ class Processor
                         $sourceVersion
                     );
                 } catch (ComponentException $e) {
-                    if ($this->isIgnoreMissingFiles() === true) {
+                    if ($this->isIgnoreMissingFiles() === true && !$e instanceof RemoteSourceException) {
                         $this->log->logInfo("Skipping source {$source}: {$e->getMessage()}");
                         $skippedSource = true;
                         continue;
@@ -672,7 +673,7 @@ class Processor
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
         $scheme = strtolower((string) parse_url((string) $source, PHP_URL_SCHEME));
         if ($this->isSourceRemote($source) && $scheme !== 'https') {
-            throw new ComponentException(
+            throw new RemoteSourceException(
                 sprintf('Remote source "%s" must use https://.', $source)
             );
         }
@@ -736,24 +737,33 @@ class Processor
     }
 
     /**
+     * Work out the source type of a remote source from its Content-Type header.
+     *
      * @param $source
-     * @return array|bool|false|float|int|mixed|string|null
+     * @return string|null "yaml", "json", "csv", or null when the type is not recognised
      * @throws Exception
      */
-    private function getRemoteContentExtension($source): mixed
+    private function getRemoteContentExtension($source): ?string
     {
+        [$handle, $headers] = $this->openRemoteSource((string) $source);
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
-        $headers = get_headers($source, true);
-        if ($headers === false) {
-            throw new ComponentException(sprintf('Could not read remote source "%s".', $source));
+        fclose($handle);
+
+        $contentType = '';
+        foreach ($headers as $header) {
+            if (stripos((string) $header, 'content-type:') === 0) {
+                $contentType = strtolower(trim(explode(';', substr((string) $header, 13))[0]));
+            }
         }
 
-        $contentType = array_key_exists('Content-Type', $headers) ? $headers['Content-Type'] : '';
+        // e.g. text/yaml, application/x-yaml, application/json, text/csv
+        foreach ([self::SOURCE_YAML, self::SOURCE_JSON, self::SOURCE_CSV] as $type) {
+            if (str_contains($contentType, $type)) {
+                return $type;
+            }
+        }
 
-        // Parse the 'extension' from the content type
-        $matches = [];
-        preg_match('%^text/([a-z]+)%', (string) $contentType, $matches);
-        return (count($matches) == 2) ? $matches[1] : null;
+        return null;
     }
 
     /**
@@ -763,13 +773,62 @@ class Processor
      */
     public function getRemoteData($source): string|bool
     {
+        [$handle] = $this->openRemoteSource((string) $source);
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction, Magento2.Exceptions.TryProcessSystemResources
+        $remoteFile = stream_get_contents($handle);
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
-        $remoteFile = file_get_contents($source);
+        fclose($handle);
         if ($remoteFile === false) {
-            throw new ComponentException(sprintf('Could not read remote source "%s".', $source));
+            throw new RemoteSourceException(sprintf('Could not read remote source "%s".', $source));
         }
 
         return $remoteFile;
+    }
+
+    /**
+     * Open a remote source with certificate checks and without following redirects.
+     *
+     * Every byte then comes from the https host named in master.yaml.
+     *
+     * @param string $source
+     * @return array{0: resource, 1: string[]} the open stream and the response headers
+     * @throws RemoteSourceException
+     */
+    private function openRemoteSource(string $source): array
+    {
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        $context = stream_context_create([
+            'http' => ['follow_location' => 0],
+            'ssl' => ['verify_peer' => true, 'verify_peer_name' => true, 'allow_self_signed' => false],
+        ]);
+
+        try {
+            // phpcs:ignore Magento2.Functions.DiscouragedFunction, Magento2.Exceptions.TryProcessSystemResources
+            $handle = fopen($source, 'r', false, $context);
+        } catch (\Throwable $e) {
+            throw new RemoteSourceException(
+                sprintf('Could not read remote source "%s": %s', $source, $e->getMessage())
+            );
+        }
+        if ($handle === false) {
+            $reason = error_get_last()['message'] ?? 'unknown error';
+            throw new RemoteSourceException(sprintf('Could not read remote source "%s": %s', $source, $reason));
+        }
+
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction, Magento2.Exceptions.TryProcessSystemResources
+        $headers = stream_get_meta_data($handle)['wrapper_data'] ?? [];
+        $status = (string) ($headers[0] ?? '');
+        if (!preg_match('#^HTTP/\S+\s+2\d\d\b#', $status)) {
+            // phpcs:ignore Magento2.Functions.DiscouragedFunction
+            fclose($handle);
+            throw new RemoteSourceException(sprintf(
+                'Remote source "%s" answered "%s". Redirects are not followed; use the final https:// URL.',
+                $source,
+                $status
+            ));
+        }
+
+        return [$handle, $headers];
     }
 
     /**
@@ -789,18 +848,7 @@ class Processor
     {
         // Get a handle to the source data, whether it's remote or local
         if ($this->isSourceRemote($source)) {
-            try {
-                // phpcs:ignore Magento2.Functions.DiscouragedFunction
-                $handle = fopen($source, 'r');
-            } catch (Exception $ex) {
-                throw new ComponentException("Can't open CSV source for reading: {$ex->getMessage()}");
-            }
-
-            if ($handle === false) {
-                throw new ComponentException(sprintf("Can't open CSV source for reading: %s", $source));
-            }
-
-            return $handle;
+            return $this->openRemoteSource((string) $source)[0];
         }
 
         // phpcs:ignore Magento2.Functions.DiscouragedFunction

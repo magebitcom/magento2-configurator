@@ -136,7 +136,11 @@ config:
 When no `mode` is set the default is **`create`**.
 
 A source can also be a remote URL (`sources: [ https://… ]`). Remote sources must
-use `https://` with a valid certificate; any other scheme is refused. Whoever
+use `https://` with a valid certificate; any other scheme is refused. Redirects are
+not followed, so use the final URL. The source type comes from the response's
+`Content-Type` (YAML, JSON or CSV) unless the component sets `type:`. A remote source
+that is refused or can't be fetched stops the component even with
+`--ignore-missing-files`, which only skips missing local files. Whoever
 controls a remote source controls what the configurator applies, including PHP
 templates and admin users, so only use hosts you trust as much as your repository.
 

@@ -282,8 +282,13 @@ class ProcessorTest extends TestCase
 
     public function testRunReportsErrorThatStopsAllComponentsRun(): void
     {
-        // The harness has no app/etc/master.yaml, so loading it throws a ComponentException
-        // that ends the run; that must reach the result so the command exits non-zero.
+        // Whatever master.yaml holds (or if it is missing), a ComponentException ends
+        // the run; that must reach the result so the command exits non-zero.
+        $this->state->method('emulateAreaCode')
+            ->willReturnCallback(static fn ($area, callable $callback, array $args) => $callback(...$args));
+        $this->componentList->method('getComponent')
+            ->willThrowException(new ComponentException('component failed'));
+
         $this->processor->run();
 
         $this->assertFalse($this->processor->getRunResult()->isSuccessful());
@@ -291,7 +296,8 @@ class ProcessorTest extends TestCase
 
     public function testRunReportsErrorThatStopsSelectedComponentsRun(): void
     {
-        $this->processor->addComponent('config');
+        // An alias no master.yaml defines: the run stops with a ComponentException.
+        $this->processor->addComponent('no-such-component-' . uniqid());
 
         $this->processor->run();
 
@@ -313,6 +319,24 @@ class ProcessorTest extends TestCase
             'version' => 5,
             'sources' => ['config/missing.yaml'],
         ]);
+    }
+
+    public function testIgnoreMissingFilesDoesNotSkipRefusedRemoteSource(): void
+    {
+        // The flag is for missing local files; a remote source refused for security
+        // reasons must still stop the component instead of passing as "skipped".
+        $this->processor->setIgnoreMissingFiles(true);
+        $component = $this->createMock(ComponentInterface::class);
+        $component->method('execute')->willReturnCallback(static function (ComponentContext $context) {
+            $context->getData();
+            return new ComponentResult();
+        });
+        $this->componentList->method('getComponent')->willReturn($component);
+
+        $this->expectException(ComponentException::class);
+        $this->expectExceptionMessage('must use https://');
+
+        $this->processor->runComponent('config', ['sources' => ['http://example.test/config.yaml']]);
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('nonHttpsRemoteSources')]
