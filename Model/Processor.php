@@ -264,7 +264,9 @@ class Processor
 
             }
         } catch (ComponentException $e) {
+            // The run stops here; record it so the command exits non-zero.
             $this->log->logError($e->getMessage());
+            $this->getRunResult()->addError($e->getMessage());
         }
     }
 
@@ -296,7 +298,9 @@ class Processor
 
             }
         } catch (ComponentException $e) {
+            // The run stops here; record it so the command exits non-zero.
             $this->log->logError($e->getMessage());
+            $this->getRunResult()->addError($e->getMessage());
         }
     }
 
@@ -340,6 +344,7 @@ class Processor
         // failure, so a crashing run retries on the next deploy.
         $errorsBefore = count($this->getRunResult()->getErrors());
         $aborted = false;
+        $skippedSource = false;
 
         try {
             if (isset($componentConfig['sources'])) {
@@ -355,7 +360,8 @@ class Processor
                         );
                     } catch (ComponentException $e) {
                         if ($this->isIgnoreMissingFiles() === true) {
-                            $this->log->logInfo("Skipping file {$source} as it could not be found.");
+                            $this->log->logInfo("Skipping source {$source}: {$e->getMessage()}");
+                            $skippedSource = true;
                             continue;
                         }
                         $aborted = true;
@@ -415,7 +421,8 @@ class Processor
                     );
                 } catch (ComponentException $e) {
                     if ($this->isIgnoreMissingFiles() === true) {
-                        $this->log->logInfo("Skipping file {$source} as it could not be found.");
+                        $this->log->logInfo("Skipping source {$source}: {$e->getMessage()}");
+                        $skippedSource = true;
                         continue;
                     }
                     $aborted = true;
@@ -426,6 +433,7 @@ class Processor
             }
         } finally {
             if (!$aborted
+                && !$skippedSource
                 && $sourceVersion !== null
                 && !$this->dryRun
                 && count($this->getRunResult()->getErrors()) === $errorsBefore

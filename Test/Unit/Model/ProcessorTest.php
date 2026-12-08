@@ -280,6 +280,41 @@ class ProcessorTest extends TestCase
         $this->assertTrue($this->processor->getRunResult()->isSuccessful());
     }
 
+    public function testRunReportsErrorThatStopsAllComponentsRun(): void
+    {
+        // The harness has no app/etc/master.yaml, so loading it throws a ComponentException
+        // that ends the run; that must reach the result so the command exits non-zero.
+        $this->processor->run();
+
+        $this->assertFalse($this->processor->getRunResult()->isSuccessful());
+    }
+
+    public function testRunReportsErrorThatStopsSelectedComponentsRun(): void
+    {
+        $this->processor->addComponent('config');
+
+        $this->processor->run();
+
+        $this->assertFalse($this->processor->getRunResult()->isSuccessful());
+    }
+
+    public function testRunComponentDoesNotPersistVersionWhenSourceSkipped(): void
+    {
+        $this->processor->setIgnoreMissingFiles(true);
+        $this->versionManagement->method('isNewVersion')->willReturn(true);
+        // A skipped source was never applied, so the next deploy must try it again.
+        $this->versionManagement->expects($this->never())->method('setVersion');
+
+        $component = $this->createMock(ComponentInterface::class);
+        $component->method('execute')->willThrowException(new ComponentException('unreachable'));
+        $this->componentList->method('getComponent')->willReturn($component);
+
+        $this->processor->runComponent('config', [
+            'version' => 5,
+            'sources' => ['config/missing.yaml'],
+        ]);
+    }
+
     #[\PHPUnit\Framework\Attributes\DataProvider('nonHttpsRemoteSources')]
     public function testRunComponentRejectsRemoteSourceWithoutHttps(string $source): void
     {
