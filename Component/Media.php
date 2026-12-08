@@ -72,6 +72,12 @@ class Media implements ComponentInterface
         int $nest = 0
     ): void {
         try {
+            // Folder keys and file names become path segments; refuse anything that could leave pub/media.
+            if (!is_numeric($name) && !$this->isSafePathSegment((string) $name)) {
+                $this->rejectUnsafeName((string) $name, $currentPath, $nest, $result);
+                return;
+            }
+
             // Update the current path to the new path
             $newPath = $currentPath . DIRECTORY_SEPARATOR . $name;
 
@@ -103,6 +109,11 @@ class Media implements ComponentInterface
                 );
             }
 
+            if (!$this->isSafePathSegment((string) $node['name'])) {
+                $this->rejectUnsafeName((string) $node['name'], $currentPath, $nest, $result);
+                return;
+            }
+
             $newPath = $currentPath . DIRECTORY_SEPARATOR . $node['name'];
 
             // phpcs:ignore Magento2.Functions.DiscouragedFunction
@@ -117,6 +128,40 @@ class Media implements ComponentInterface
         } catch (ComponentException $e) {
             $this->log->logError($e->getMessage(), $nest);
         }
+    }
+
+    /**
+     * A single folder or file name: not empty, not "." or "..", no directory separators or null bytes.
+     *
+     * @param string $segment
+     * @return bool
+     */
+    private function isSafePathSegment(string $segment): bool
+    {
+        return $segment !== ''
+            && $segment !== '.'
+            && $segment !== '..'
+            && strpbrk($segment, "/\\\0") === false;
+    }
+
+    /**
+     * Log and record a folder or file name that would leave the media folder.
+     *
+     * @param string $name
+     * @param string $currentPath
+     * @param int $nest
+     * @param ComponentResult $result
+     * @return void
+     */
+    private function rejectUnsafeName(string $name, string $currentPath, int $nest, ComponentResult $result): void
+    {
+        $message = sprintf(
+            'Refusing media name "%s" in %s: it must be a single folder or file name.',
+            $name,
+            $currentPath
+        );
+        $this->log->logError($message, $nest);
+        $result->addError($message);
     }
 
     private function checkAndCreateFolder($newPath, $name, int $nest, bool $dryRun, ComponentResult $result): void

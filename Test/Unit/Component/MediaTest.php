@@ -31,7 +31,10 @@ class MediaTest extends TestCase
     private GetAssetsByPathsInterface&MockObject $getAssetsByPaths;
     private Media $component;
 
-    /** Real, unique temp directory standing in for the Magento media root. */
+    /** Real, unique temp directory that holds the media root; removed after each test. */
+    private string $sandbox;
+
+    /** Stands in for the Magento media root, two levels inside the sandbox like pub/media. */
     private string $mediaRoot;
 
     protected function setUp(): void
@@ -42,7 +45,8 @@ class MediaTest extends TestCase
         $this->saveAssets = $this->createMock(SaveAssetsInterface::class);
         $this->getAssetsByPaths = $this->createMock(GetAssetsByPathsInterface::class);
 
-        $this->mediaRoot = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'configurator-media-' . uniqid('', true);
+        $this->sandbox = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'configurator-media-' . uniqid('', true);
+        $this->mediaRoot = $this->sandbox . DIRECTORY_SEPARATOR . 'pub' . DIRECTORY_SEPARATOR . 'media';
         mkdir($this->mediaRoot, 0777, true);
         $this->directoryList->method('getPath')->willReturn($this->mediaRoot);
 
@@ -57,7 +61,7 @@ class MediaTest extends TestCase
 
     protected function tearDown(): void
     {
-        $this->removeTree($this->mediaRoot);
+        $this->removeTree($this->sandbox);
     }
 
     public function testRecordsErrorWhenNoMediaNodePresent(): void
@@ -168,6 +172,55 @@ class MediaTest extends TestCase
         $this->assertTrue($result->isSuccessful());
     }
 
+    public function testDownloadsFileIntoMediaFolder(): void
+    {
+        $source = $this->createSourceFile('image bytes');
+
+        $result = $this->execute(['catalog' => [['name' => 'logo.png', 'location' => $source]]]);
+
+        $this->assertTrue($result->isSuccessful());
+        $this->assertStringEqualsFile($this->mediaPath('catalog/logo.png'), 'image bytes');
+    }
+
+    public function testRejectsFileNameThatLeavesMediaFolder(): void
+    {
+        $source = $this->createSourceFile('<?php echo "pwned";');
+
+        $result = $this->execute(['catalog' => [['name' => '../../escaped.php', 'location' => $source]]]);
+
+        $this->assertFalse($result->isSuccessful());
+        $this->assertFileDoesNotExist($this->sandbox . DIRECTORY_SEPARATOR . 'escaped.php');
+    }
+
+    public function testRejectsFolderNameThatLeavesMediaFolder(): void
+    {
+        $source = $this->createSourceFile('<?php echo "pwned";');
+
+        $result = $this->execute(['../escaped' => [['name' => 'file.php', 'location' => $source]]]);
+
+        $this->assertFalse($result->isSuccessful());
+        $escapedDir = $this->sandbox . DIRECTORY_SEPARATOR . 'pub' . DIRECTORY_SEPARATOR . 'escaped';
+        $this->assertDirectoryDoesNotExist($escapedDir);
+    }
+
+    public function testRejectsFileNameContainingDirectorySeparator(): void
+    {
+        $source = $this->createSourceFile('image bytes');
+        mkdir($this->mediaPath('catalog/sub'), 0777, true);
+
+        $result = $this->execute(['catalog' => [['name' => 'sub/logo.png', 'location' => $source]]]);
+
+        $this->assertFalse($result->isSuccessful());
+        $this->assertFileDoesNotExist($this->mediaPath('catalog/sub/logo.png'));
+    }
+
+    public function testDryRunRejectsNameThatLeavesMediaFolder(): void
+    {
+        $result = $this->execute(['catalog' => [['name' => '../x.php', 'location' => 'http://example.test/x']]], true);
+
+        $this->assertFalse($result->isSuccessful());
+    }
+
     /**
      * @param array $data full parsed source (iterated directly by the component)
      */
@@ -179,6 +232,19 @@ class MediaTest extends TestCase
         $context = new ComponentContext('test.yaml', $mode, 'test', $dryRun, static fn (): array => $data);
 
         return $this->component->execute($context);
+    }
+
+    private function createSourceFile(string $contents): string
+    {
+        $path = $this->sandbox . DIRECTORY_SEPARATOR . 'source-' . uniqid('', true);
+        file_put_contents($path, $contents);
+
+        return $path;
+    }
+
+    private function mediaPath(string $relative): string
+    {
+        return $this->mediaRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
     }
 
     private function removeTree(string $path): void
