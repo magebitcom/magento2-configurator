@@ -72,6 +72,12 @@ class Media implements ComponentInterface
         int $nest = 0
     ): void {
         try {
+            // Folder keys and file names become path segments; refuse anything that could leave pub/media.
+            if (!is_numeric($name) && !$this->isSafePathSegment((string) $name)) {
+                $this->rejectUnsafeName((string) $name, $currentPath, $nest, $result);
+                return;
+            }
+
             // Update the current path to the new path
             $newPath = $currentPath . DIRECTORY_SEPARATOR . $name;
 
@@ -103,7 +109,21 @@ class Media implements ComponentInterface
                 );
             }
 
+            if (!$this->isSafePathSegment((string) $node['name'])) {
+                $this->rejectUnsafeName((string) $node['name'], $currentPath, $nest, $result);
+                return;
+            }
+
             $newPath = $currentPath . DIRECTORY_SEPARATOR . $node['name'];
+
+            // A symlink here would redirect the write wherever it points, even when dangling.
+            // phpcs:ignore Magento2.Functions.DiscouragedFunction
+            if (is_link($newPath)) {
+                $message = sprintf('Refusing to write media file %s: the destination is a symlink.', $newPath);
+                $this->log->logError($message, $nest);
+                $result->addError($message);
+                return;
+            }
 
             // phpcs:ignore Magento2.Functions.DiscouragedFunction
             if (file_exists($newPath)) {
@@ -117,6 +137,40 @@ class Media implements ComponentInterface
         } catch (ComponentException $e) {
             $this->log->logError($e->getMessage(), $nest);
         }
+    }
+
+    /**
+     * A single folder or file name: not empty, not "." or "..", no directory separators or null bytes.
+     *
+     * @param string $segment
+     * @return bool
+     */
+    private function isSafePathSegment(string $segment): bool
+    {
+        return $segment !== ''
+            && $segment !== '.'
+            && $segment !== '..'
+            && strpbrk($segment, "/\\\0") === false;
+    }
+
+    /**
+     * Log and record a folder or file name that would leave the media folder.
+     *
+     * @param string $name
+     * @param string $currentPath
+     * @param int $nest
+     * @param ComponentResult $result
+     * @return void
+     */
+    private function rejectUnsafeName(string $name, string $currentPath, int $nest, ComponentResult $result): void
+    {
+        $message = sprintf(
+            'Refusing media name "%s" in %s: it must be a single folder or file name.',
+            $name,
+            $currentPath
+        );
+        $this->log->logError($message, $nest);
+        $result->addError($message);
     }
 
     private function checkAndCreateFolder($newPath, $name, int $nest, bool $dryRun, ComponentResult $result): void
@@ -163,8 +217,24 @@ class Media implements ComponentInterface
         $this->log->logInfo(sprintf('Downloading contents of file from %s', $node['location']), $nest);
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
         $fileContents = file_get_contents($node['location']);
+        // Create the file exclusively: fails instead of following a symlink created after the checks above.
+        try {
+            // phpcs:ignore Magento2.Functions.DiscouragedFunction
+            $handle = fopen($path, 'x');
+        } catch (\Throwable $e) {
+            // Magento turns the PHP warning into an exception.
+            $handle = false;
+        }
+        if ($handle === false) {
+            $message = sprintf('Could not create media file %s: it appeared or was replaced during the run.', $path);
+            $this->log->logError($message, $nest);
+            $result->addError($message);
+            return;
+        }
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction, Magento2.Exceptions.TryProcessSystemResources
+        fwrite($handle, (string) $fileContents);
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
-        file_put_contents($path, $fileContents);
+        fclose($handle);
         $this->log->logInfo(sprintf('Created new file: %s', $path), $nest);
         $this->registerMediaGalleryAsset($path, $nest);
         $result->recordCreated();

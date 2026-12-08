@@ -23,6 +23,9 @@ class ExportContext
      * @param string|null $filter Optional prefix/key filter (component-specific; e.g. a config path prefix).
      * @param bool $dryRun When true, components must not write any side files (e.g. `source` content files).
      */
+    /** @var string[] */
+    private array $errors = [];
+
     public function __construct(
         private readonly array $existingData = [],
         private readonly bool $full = false,
@@ -49,5 +52,27 @@ class ExportContext
     public function isDryRun(): bool
     {
         return $this->dryRun;
+    }
+
+    /**
+     * Record a problem that did not stop the export but must fail the sync
+     * (e.g. a `source` file the component refused to write).
+     *
+     * @param string $message
+     * @return void
+     */
+    public function addError(string $message): void
+    {
+        $this->errors[] = $message;
+    }
+
+    /**
+     * Problems recorded during the export.
+     *
+     * @return string[]
+     */
+    public function getErrors(): array
+    {
+        return $this->errors;
     }
 }

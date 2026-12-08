@@ -337,6 +337,81 @@ class PagesTest extends TestCase
         $this->assertArrayNotHasKey('stores', $entry);
     }
 
+    public function testFullExportSkipsPageWhoseContentContainsPhp(): void
+    {
+        // Source files are run as PHP templates, so DB content with a PHP tag must
+        // never be written into one: an admin edit would become code on the next run.
+        $this->givenFullExportPage('about-us', '<p>Hi</p><?php echo `id`; ?>');
+
+        $this->log->expects($this->atLeastOnce())->method('logError');
+
+        $out = $this->component->export(new ExportContext([], true, null, true));
+
+        $this->assertArrayNotHasKey('about-us', $out);
+    }
+
+    public function testFullExportSkipsPageWhoseIdentifierLeavesContentFolder(): void
+    {
+        $this->givenFullExportPage('../../../../../pub/escaped', '<p>Hi</p>');
+
+        $this->log->expects($this->atLeastOnce())->method('logError');
+
+        $out = $this->component->export(new ExportContext([], true, null, true));
+
+        $this->assertSame([], $out);
+    }
+
+    public function testFullExportKeepsNestedPageIdentifier(): void
+    {
+        // Page URL keys may contain "/"; that stays inside the content folder.
+        $this->givenFullExportPage('company/about', '<p>Hi</p>');
+
+        $out = $this->component->export(new ExportContext([], true, null, true));
+
+        $this->assertSame(
+            'app/etc/configurator/Pages/content/company/about.html',
+            $out['company/about']['page'][0]['source']
+        );
+    }
+
+    public function testRefreshTrackedSkipsSourceWhenDbContentContainsPhp(): void
+    {
+        $this->givenPageLookup(42);
+        $this->connection->method('fetchCol')->willReturn([]);
+
+        $page = $this->createMock(Page::class);
+        $page->method('getContent')->willReturn('<?= `id` ?>');
+        $page->method('getData')->willReturnCallback(static fn (string $field = '') => [
+            'title' => 'From DB',
+            'is_active' => '1',
+        ][$field] ?? null);
+        $this->pageRepository->method('getById')->with(42)->willReturn($page);
+
+        $this->log->expects($this->atLeastOnce())->method('logError');
+
+        $tracked = [
+            'about-us' => ['page' => [['source' => 'app/pages/about-us.html', 'title' => 'Kept']]],
+        ];
+
+        $out = $this->component->export(new ExportContext($tracked, false, null, true));
+
+        // Only the file write is refused; the entry still refreshes and keeps its source.
+        $entry = $out['about-us']['page'][0];
+        $this->assertSame('From DB', $entry['title']);
+        $this->assertSame('app/pages/about-us.html', $entry['source']);
+        $this->assertArrayNotHasKey('content', $entry);
+    }
+
+    public function testFullExportRecordsRefusalOnTheContext(): void
+    {
+        $this->givenFullExportPage('about-us', '<?php echo `id`; ?>');
+
+        $context = new ExportContext([], true, null, true);
+        $this->component->export($context);
+
+        $this->assertNotEmpty($context->getErrors());
+    }
+
     public function testRefreshTrackedRewritesFullEntityForTrackedIdentifiers(): void
     {
         // Default-scope tracked entry: lookup resolves an id, and refresh re-pulls the
@@ -540,5 +615,21 @@ class PagesTest extends TestCase
         $page->method('hasDataChanges')->willReturn($hasChanges);
 
         return $page;
+    }
+
+    private function givenFullExportPage(string $identifier, string $content): void
+    {
+        $this->connection->method('fetchAll')->willReturn([
+            ['page_id' => 42, 'identifier' => $identifier],
+        ]);
+        $this->connection->method('fetchCol')->willReturn([]);
+
+        $page = $this->createMock(Page::class);
+        $page->method('getData')->willReturnCallback(static fn (string $field = '') => [
+            'title' => 'Title',
+            'content' => $content,
+            'is_active' => '1',
+        ][$field] ?? null);
+        $this->pageRepository->method('getById')->with(42)->willReturn($page);
     }
 }

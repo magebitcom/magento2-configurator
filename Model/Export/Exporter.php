@@ -82,7 +82,17 @@ class Exporter
 
             // Resilience: a single component failing must not abort the whole run.
             try {
-                foreach ($this->exportComponent($component, $sources, $alias, $full, $filter, $output, $dryRun) as $path) {
+                $exported = $this->exportComponent(
+                    $component,
+                    $sources,
+                    $alias,
+                    $full,
+                    $filter,
+                    $output,
+                    $dryRun,
+                    $errors
+                );
+                foreach ($exported as $path) {
                     $written[] = $path;
                 }
             } catch (\Throwable $t) {
@@ -104,7 +114,16 @@ class Exporter
     /**
      * Export a single component to its source file(s); returns the paths written.
      *
+     * Problems a component records on its ExportContext are appended to $errors.
+     *
+     * @param ExportableComponentInterface $component
      * @param string[] $sources
+     * @param string $alias
+     * @param bool $full
+     * @param string|null $filter
+     * @param string|null $output
+     * @param bool $dryRun
+     * @param string[] $errors
      * @return string[]
      */
     private function exportComponent(
@@ -114,14 +133,19 @@ class Exporter
         bool $full,
         ?string $filter,
         ?string $output,
-        bool $dryRun
+        bool $dryRun,
+        array &$errors
     ): array {
         if ($full) {
             // One pass to: an explicit --output, else the first master source, else a
             // conventional default path so an unwired component still exports.
             $target = $output
                 ?? (isset($sources[0]) ? $this->resolvePath((string) $sources[0]) : $this->defaultTarget($alias));
-            $data = $component->export(new ExportContext([], true, $filter, $dryRun));
+            $context = new ExportContext([], true, $filter, $dryRun);
+            $data = $component->export($context);
+            if ($this->collectContextErrors($alias, $context, $target, $errors)) {
+                return [];
+            }
             $this->writeFile($target, $data, $dryRun);
             return [$target];
         }
@@ -131,12 +155,49 @@ class Exporter
         foreach ($sources as $source) {
             $path = $this->resolvePath((string) $source);
             $existing = $this->parseFile($path);
-            $data = $component->export(new ExportContext($existing, false, $filter, $dryRun));
+            $context = new ExportContext($existing, false, $filter, $dryRun);
+            $data = $component->export($context);
+            if ($this->collectContextErrors($alias, $context, $path, $errors)) {
+                continue;
+            }
             $this->writeFile($path, $data, $dryRun);
             $written[] = $path;
         }
 
         return $written;
+    }
+
+    /**
+     * Append the problems a component recorded on its context, prefixed with its alias.
+     *
+     * An export with problems is incomplete, so its target file is left as it is.
+     *
+     * @param string $alias
+     * @param ExportContext $context
+     * @param string $target
+     * @param string[] $errors
+     * @return bool true when there were problems and the target must not be written
+     */
+    private function collectContextErrors(
+        string $alias,
+        ExportContext $context,
+        string $target,
+        array &$errors
+    ): bool {
+        if ($context->getErrors() === []) {
+            return false;
+        }
+
+        foreach ($context->getErrors() as $error) {
+            $errors[] = sprintf('[%s] %s', $alias, $error);
+        }
+        $this->log->logError(sprintf(
+            '[%s] Not writing %s: the export is incomplete; it is left as it was.',
+            $alias,
+            $target
+        ));
+
+        return true;
     }
 
     /**

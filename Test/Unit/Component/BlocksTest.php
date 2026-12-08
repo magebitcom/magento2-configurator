@@ -290,6 +290,151 @@ class BlocksTest extends TestCase
         $this->assertArrayNotHasKey('stores', $out['footer-links']['block'][0]);
     }
 
+    public function testExportAllSkipsBlockWhoseContentContainsPhp(): void
+    {
+        // Source files are run as PHP templates, so DB content with a PHP tag must
+        // never be written into one: an admin edit would become code on the next run.
+        $block = $this->givenExportBlock('footer-links', '<p>links</p><?php echo `id`; ?>');
+        $collection = $this->givenIterableCollection([$block]);
+        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+
+        $this->log->expects($this->atLeastOnce())->method('logError');
+
+        $out = $this->component->export(new ExportContext([], true, null, true));
+
+        $this->assertArrayNotHasKey('footer-links', $out);
+    }
+
+    public function testExportAllSkipsBlockWhoseIdentifierLeavesContentFolder(): void
+    {
+        $block = $this->givenExportBlock('../../../../../pub/escaped', '<p>x</p>');
+        $collection = $this->givenIterableCollection([$block]);
+        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+
+        $this->log->expects($this->atLeastOnce())->method('logError');
+
+        $out = $this->component->export(new ExportContext([], true, null, true));
+
+        $this->assertSame([], $out);
+    }
+
+    public function testRefreshTrackedSkipsSourceWhenDbContentContainsPhp(): void
+    {
+        $existing = $this->givenRefreshBlock('<?= `id` ?>');
+        $collection = $this->givenCollection([$existing]);
+        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+
+        $this->log->expects($this->atLeastOnce())->method('logError');
+
+        $tracked = [
+            'tpl-block' => ['block' => [['source' => 'app/blocks/tpl-block.html', 'title' => 'Kept']]],
+        ];
+
+        $out = $this->component->export(new ExportContext($tracked, false, null, true));
+
+        // Only the file write is refused; the entry still refreshes and keeps its source.
+        $entry = $out['tpl-block']['block'][0];
+        $this->assertSame('From DB', $entry['title']);
+        $this->assertSame('app/blocks/tpl-block.html', $entry['source']);
+        $this->assertArrayNotHasKey('content', $entry);
+    }
+
+    public function testRefreshTrackedDoesNotOverwritePhpTemplate(): void
+    {
+        // A source that is a PHP template holds code, not the rendered DB content;
+        // writing the DB content over it would destroy the template.
+        $dir = 'var/configurator-test-' . uniqid();
+        $template = BP . '/' . $dir . '/tpl-block.phtml';
+        mkdir(dirname($template), 0777, true);
+        file_put_contents($template, '<?= $escaper->escapeHtml("hi") ?>');
+
+        try {
+            $existing = $this->givenRefreshBlock('hi');
+            $collection = $this->givenCollection([$existing]);
+            $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+
+            $this->log->expects($this->atLeastOnce())->method('logError');
+
+            $tracked = ['tpl-block' => ['block' => [['source' => $dir . '/tpl-block.phtml']]]];
+            $out = $this->component->export(new ExportContext($tracked, false));
+
+            $this->assertStringEqualsFile($template, '<?= $escaper->escapeHtml("hi") ?>');
+            $this->assertSame($dir . '/tpl-block.phtml', $out['tpl-block']['block'][0]['source']);
+        } finally {
+            unlink($template);
+            rmdir(dirname($template));
+        }
+    }
+
+    public function testExportAllRecordsRefusalOnTheContext(): void
+    {
+        $block = $this->givenExportBlock('footer-links', '<?php echo `id`; ?>');
+        $collection = $this->givenIterableCollection([$block]);
+        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+
+        $context = new ExportContext([], true, null, true);
+        $this->component->export($context);
+
+        $this->assertNotEmpty($context->getErrors());
+    }
+
+    public function testExportAllSkipsBlockWhoseFolderIsASymlinkLeavingTheExportFolder(): void
+    {
+        $outside = sys_get_temp_dir() . '/configurator-outside-' . uniqid();
+        mkdir($outside);
+        $contentDir = BP . '/app/etc/configurator/Blocks/content';
+        $createdDir = !is_dir($contentDir);
+        if ($createdDir) {
+            mkdir($contentDir, 0777, true);
+        }
+        $link = $contentDir . '/linked-' . uniqid();
+        symlink($outside, $link);
+
+        try {
+            $block = $this->givenExportBlock(basename($link) . '/footer', '<p>x</p>');
+            $collection = $this->givenIterableCollection([$block]);
+            $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+
+            $context = new ExportContext([], true, null, false);
+            $out = $this->component->export($context);
+
+            $this->assertSame([], $out);
+            $this->assertNotEmpty($context->getErrors());
+            $this->assertFileDoesNotExist($outside . '/footer.html');
+        } finally {
+            @unlink($outside . '/footer.html');
+            unlink($link);
+            rmdir($outside);
+            if ($createdDir) {
+                rmdir($contentDir);
+            }
+        }
+    }
+
+    public function testRefreshTrackedRefusesToWriteThroughSymlinkedSource(): void
+    {
+        $outside = sys_get_temp_dir() . '/configurator-outside-' . uniqid() . '.php';
+        $dir = 'var/configurator-test-' . uniqid();
+        mkdir(BP . '/' . $dir, 0777, true);
+        symlink($outside, BP . '/' . $dir . '/tpl-block.html');
+
+        try {
+            $existing = $this->givenRefreshBlock('<p>from db</p>');
+            $collection = $this->givenCollection([$existing]);
+            $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+
+            $context = new ExportContext(['tpl-block' => ['block' => [['source' => $dir . '/tpl-block.html']]]], false);
+            $this->component->export($context);
+
+            $this->assertNotEmpty($context->getErrors());
+            $this->assertFileDoesNotExist($outside);
+        } finally {
+            @unlink($outside);
+            unlink(BP . '/' . $dir . '/tpl-block.html');
+            rmdir(BP . '/' . $dir);
+        }
+    }
+
     public function testRefreshTrackedRewritesOnlyTrackedIdentifiers(): void
     {
         // Refresh mode reads only the tracked identifier, re-pulling DB fields and
@@ -474,6 +619,37 @@ class BlocksTest extends TestCase
      *
      * @param array<int, Block&MockObject> $items
      */
+    private function givenExportBlock(string $identifier, string $content): Block&MockObject
+    {
+        $block = $this->getMockBuilder(Block::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getIdentifier', 'getTitle', 'getContent'])
+            ->addMethods(['getIsActive', 'getStoreId'])
+            ->getMock();
+        $block->method('getIdentifier')->willReturn($identifier);
+        $block->method('getTitle')->willReturn('Title');
+        $block->method('getContent')->willReturn($content);
+        $block->method('getIsActive')->willReturn(1);
+        $block->method('getStoreId')->willReturn([0]);
+
+        return $block;
+    }
+
+    private function givenRefreshBlock(string $content): Block&MockObject
+    {
+        $block = $this->getMockBuilder(Block::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getTitle', 'getContent'])
+            ->addMethods(['getIsActive', 'getStoreId'])
+            ->getMock();
+        $block->method('getTitle')->willReturn('From DB');
+        $block->method('getContent')->willReturn($content);
+        $block->method('getIsActive')->willReturn(1);
+        $block->method('getStoreId')->willReturn([0]);
+
+        return $block;
+    }
+
     private function givenCollection(array $items): Collection&MockObject
     {
         $collection = $this->createMock(Collection::class);

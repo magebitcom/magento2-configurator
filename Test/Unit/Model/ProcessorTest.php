@@ -280,6 +280,116 @@ class ProcessorTest extends TestCase
         $this->assertTrue($this->processor->getRunResult()->isSuccessful());
     }
 
+    public function testRunReportsErrorThatStopsAllComponentsRun(): void
+    {
+        // Whatever master.yaml holds (or if it is missing), a ComponentException ends
+        // the run; that must reach the result so the command exits non-zero.
+        $this->state->method('emulateAreaCode')
+            ->willReturnCallback(static fn ($area, callable $callback, array $args) => $callback(...$args));
+        $this->componentList->method('getComponent')
+            ->willThrowException(new ComponentException('component failed'));
+
+        $this->processor->run();
+
+        $this->assertFalse($this->processor->getRunResult()->isSuccessful());
+    }
+
+    public function testRunReportsErrorThatStopsSelectedComponentsRun(): void
+    {
+        // An alias no master.yaml defines: the run stops with a ComponentException.
+        $this->processor->addComponent('no-such-component-' . uniqid());
+
+        $this->processor->run();
+
+        $this->assertFalse($this->processor->getRunResult()->isSuccessful());
+    }
+
+    public function testRunComponentDoesNotPersistVersionWhenSourceSkipped(): void
+    {
+        $this->processor->setIgnoreMissingFiles(true);
+        $this->versionManagement->method('isNewVersion')->willReturn(true);
+        // A skipped source was never applied, so the next deploy must try it again.
+        $this->versionManagement->expects($this->never())->method('setVersion');
+
+        $component = $this->createMock(ComponentInterface::class);
+        $component->method('execute')->willThrowException(new ComponentException('unreachable'));
+        $this->componentList->method('getComponent')->willReturn($component);
+
+        $this->processor->runComponent('config', [
+            'version' => 5,
+            'sources' => ['config/missing.yaml'],
+        ]);
+    }
+
+    public function testJsonSourceWithTopLevelObjectIsParsedAsArray(): void
+    {
+        $relative = 'var/configurator-test-' . uniqid() . '.json';
+        if (!is_dir(BP . '/var')) {
+            mkdir(BP . '/var', 0777, true);
+        }
+        file_put_contents(BP . '/' . $relative, '{"group": {"name": "VIP"}}');
+
+        $seen = null;
+        $component = $this->createMock(ComponentInterface::class);
+        $component->method('execute')->willReturnCallback(static function (ComponentContext $context) use (&$seen) {
+            $seen = $context->getData();
+            return new ComponentResult();
+        });
+        $this->componentList->method('getComponent')->willReturn($component);
+
+        try {
+            $this->processor->runComponent('config', ['sources' => [$relative]]);
+        } finally {
+            unlink(BP . '/' . $relative);
+        }
+
+        $this->assertTrue($this->processor->getRunResult()->isSuccessful());
+        $this->assertSame(['group' => ['name' => 'VIP']], $seen);
+    }
+
+    public function testIgnoreMissingFilesDoesNotSkipRefusedRemoteSource(): void
+    {
+        // The flag is for missing local files; a remote source refused for security
+        // reasons must still stop the component instead of passing as "skipped".
+        $this->processor->setIgnoreMissingFiles(true);
+        $component = $this->createMock(ComponentInterface::class);
+        $component->method('execute')->willReturnCallback(static function (ComponentContext $context) {
+            $context->getData();
+            return new ComponentResult();
+        });
+        $this->componentList->method('getComponent')->willReturn($component);
+
+        $this->expectException(ComponentException::class);
+        $this->expectExceptionMessage('must use https://');
+
+        $this->processor->runComponent('config', ['sources' => ['http://example.test/config.yaml']]);
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('nonHttpsRemoteSources')]
+    public function testRunComponentRejectsRemoteSourceWithoutHttps(string $source): void
+    {
+        $component = $this->createMock(ComponentInterface::class);
+        $component->method('execute')->willReturnCallback(static function (ComponentContext $context) {
+            $context->getData();
+            return new ComponentResult();
+        });
+        $this->componentList->method('getComponent')->willReturn($component);
+
+        $this->expectException(ComponentException::class);
+        $this->expectExceptionMessage('must use https://');
+
+        $this->processor->runComponent('config', ['sources' => [$source]]);
+    }
+
+    public static function nonHttpsRemoteSources(): array
+    {
+        return [
+            'http' => ['http://example.test/config.yaml'],
+            'ftp' => ['ftp://example.test/config.yaml'],
+            'file' => ['file:///etc/passwd'],
+        ];
+    }
+
     /**
      * Stub a component that asserts the context the processor builds (mode +
      * dry-run) and returns the given result.

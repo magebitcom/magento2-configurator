@@ -19,6 +19,7 @@ use Exception;
 use Magebit\Configurator\Model\ComponentContext;
 use Magebit\Configurator\Model\ComponentResult;
 use Magebit\Configurator\Model\Export\ExportContext;
+use Magebit\Configurator\Model\Export\SourceContentGuard;
 use Magebit\Configurator\Model\Reconciliation\ReconciliationGate;
 use Magebit\Configurator\Model\Reconciliation\ReconciliationRequest;
 use Magento\Cms\Api\Data\PageInterface;
@@ -47,6 +48,13 @@ class Pages implements ComponentInterface, ExportableComponentInterface
 
     /** Where a full export writes page content files referenced via `source:`. */
     private const EXPORT_CONTENT_DIR = 'app/etc/configurator/Pages/content';
+
+    /**
+     * The export in progress, so refused writes can fail the sync.
+     *
+     * @var ExportContext|null
+     */
+    private ?ExportContext $exportContext = null;
 
     /**
      * CMS page fields written back to source on export, in source-file order.
@@ -447,9 +455,14 @@ class Pages implements ComponentInterface, ExportableComponentInterface
      */
     public function export(ExportContext $context): array
     {
-        return $context->isFullExport()
-            ? $this->exportAll($context->getFilter(), $context->isDryRun())
-            : $this->refreshTracked($context->getExistingData(), $context->getFilter(), $context->isDryRun());
+        $this->exportContext = $context;
+        try {
+            return $context->isFullExport()
+                ? $this->exportAll($context->getFilter(), $context->isDryRun())
+                : $this->refreshTracked($context->getExistingData(), $context->getFilter(), $context->isDryRun());
+        } finally {
+            $this->exportContext = null;
+        }
     }
 
     /**
@@ -569,14 +582,40 @@ class Pages implements ComponentInterface, ExportableComponentInterface
     /**
      * Write content into a `source` file (path relative to the Magento base dir),
      * creating the directory/file if needed. No-op (logged) during a dry run.
+     *
+     * Source files are included as PHP on the next run, so content holding a PHP
+     * tag is never written, and an existing PHP template is never overwritten.
+     *
+     * @return bool false when the write was refused
      */
-    private function writeSourceContent(string $source, string $content, bool $dryRun): void
+    private function writeSourceContent(string $source, string $content, bool $dryRun): bool
     {
         $path = BP . '/' . ltrim($source, '/');
 
+        if (SourceContentGuard::containsPhp($content)) {
+            $this->reportExportError(sprintf(
+                'Not writing %s: the database content contains a PHP tag ("<?") and source files run as PHP.'
+                . ' Remove it in the admin or edit the file by hand.',
+                $path
+            ));
+            return false;
+        }
+
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        if (is_link($path)) {
+            $this->reportExportError(sprintf('Not writing %s: it is a symlink.', $path));
+            return false;
+        }
+
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        if (is_file($path) && SourceContentGuard::containsPhp((string) file_get_contents($path))) {
+            $this->reportExportError(sprintf('Not overwriting %s: it is a PHP template. Edit it by hand.', $path));
+            return false;
+        }
+
         if ($dryRun) {
             $this->log->logInfo(sprintf('[dry-run] Would write source content to %s', $path));
-            return;
+            return true;
         }
 
         $dir = dirname($path);
@@ -588,6 +627,39 @@ class Pages implements ComponentInterface, ExportableComponentInterface
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
         file_put_contents($path, $content);
         $this->log->logInfo(sprintf('Wrote source content to %s', $path));
+
+        return true;
+    }
+
+    /**
+     * Whether a full-export `source` path stays inside the export folder.
+     *
+     * Symlinked folders are resolved first. Refusals are reported.
+     *
+     * @param string $source
+     * @return bool
+     */
+    private function isInsideExportFolder(string $source): bool
+    {
+        $path = BP . '/' . $source;
+        if (SourceContentGuard::isInsideDirectory($path, BP . '/' . self::EXPORT_CONTENT_DIR)) {
+            return true;
+        }
+
+        $this->reportExportError(sprintf('Not writing %s: it resolves outside %s.', $path, self::EXPORT_CONTENT_DIR));
+        return false;
+    }
+
+    /**
+     * Log an export problem and record it on the export in progress so the sync fails.
+     *
+     * @param string $message
+     * @return void
+     */
+    private function reportExportError(string $message): void
+    {
+        $this->log->logError($message);
+        $this->exportContext?->addError($message);
     }
 
     /**
@@ -615,6 +687,13 @@ class Pages implements ComponentInterface, ExportableComponentInterface
         foreach ($connection->fetchAll($select) as $row) {
             $identifier = (string) $row['identifier'];
             $pageId = (int) $row['page_id'];
+            if (!SourceContentGuard::isContainedRelativePath($identifier)) {
+                $this->reportExportError(sprintf(
+                    'Skipping page "%s": its identifier cannot be used as a file name.',
+                    $identifier
+                ));
+                continue;
+            }
 
             try {
                 $page = $this->pageRepository->getById($pageId);
@@ -634,7 +713,13 @@ class Pages implements ComponentInterface, ExportableComponentInterface
             }
 
             $source = self::EXPORT_CONTENT_DIR . '/' . $identifier . '.html';
-            $this->writeSourceContent($source, (string) $page->getData('content'), $dryRun);
+            if (!$this->isInsideExportFolder($source)) {
+                continue;
+            }
+            if (!$this->writeSourceContent($source, (string) $page->getData('content'), $dryRun)) {
+                // Reported on the context, so the sync leaves the exported YAML untouched.
+                continue;
+            }
             $entry['source'] = $source;
 
             $stores = $this->resolveStoreCodes($pageId);
