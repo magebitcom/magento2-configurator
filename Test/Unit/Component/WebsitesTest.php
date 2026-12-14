@@ -14,6 +14,7 @@ use Magebit\Configurator\Api\ComponentMode;
 use Magebit\Configurator\Api\LoggerInterface;
 use Magebit\Configurator\Api\VersionManagementInterface;
 use Magebit\Configurator\Component\Websites;
+use Magebit\Configurator\Exception\ComponentException;
 use Magebit\Configurator\Model\ComponentContext;
 use Magebit\Configurator\Model\ComponentResult;
 use Magebit\Configurator\Model\Export\ExportContext;
@@ -225,6 +226,38 @@ class WebsitesTest extends TestCase
 
         $this->assertTrue($result->isSuccessful());
         $this->assertSame(3, $result->getCreated());
+    }
+
+    public function testWebsiteErrorSkipsItsStoreGroups(): void
+    {
+        $this->websiteFactory->method('create')->willReturn($this->givenWebsite(null, []));
+        $this->websiteResource->method('load')->willThrowException(new ComponentException('website lookup failed'));
+
+        // The failed website has no model to hang store groups on, so none are processed.
+        $this->groupFactory->expects($this->never())->method('create');
+        $this->storeFactory->expects($this->never())->method('create');
+
+        $result = $this->execute($this->sampleConfig());
+
+        $this->assertFalse($result->isSuccessful());
+        $this->assertContains('website lookup failed', $result->getErrors());
+    }
+
+    public function testStoreGroupErrorSkipsItsStoreViews(): void
+    {
+        $this->websiteFactory->method('create')->willReturn($this->givenWebsite(null, ['name' => 'Main Website']));
+        $this->givenIndexer();
+        $this->groupFactory->method('create')->willReturn($this->givenGroup(null, ['name' => 'Main Store']));
+        $this->groupResource->method('load')->willThrowException(new ComponentException('group lookup failed'));
+
+        // The failed group has no model to hang store views on, so none are processed.
+        $this->storeFactory->expects($this->never())->method('create');
+        $this->storeResource->expects($this->never())->method('save');
+
+        $result = $this->execute($this->sampleConfig());
+
+        $this->assertFalse($result->isSuccessful());
+        $this->assertContains('group lookup failed', $result->getErrors());
     }
 
     public function testRecordsErrorWhenWebsitesNodeMissing(): void

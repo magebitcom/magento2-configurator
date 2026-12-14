@@ -73,11 +73,18 @@ class Websites implements ComponentInterface, ExportableComponentInterface
             foreach ($data['websites'] as $code => $websiteData) {
                 // Process the website
                 $website = $this->processWebsite($code, $websiteData, $mode, $dryRun, $result);
+                if ($website === null) {
+                    // Its store groups need the website; the error is already recorded.
+                    continue;
+                }
 
                 // Loop through the store groups
                 foreach ($websiteData['store_groups'] as $storeGroupData) {
                     // Process the store group
                     $storeGroup = $this->processStoreGroup($storeGroupData, $website, $mode, $dryRun, $result);
+                    if ($storeGroup === null) {
+                        continue;
+                    }
 
                     // Loop through the store views
                     foreach ($storeGroupData['store_views'] as $code => $storeViewData) {
@@ -112,7 +119,7 @@ class Websites implements ComponentInterface, ExportableComponentInterface
     /**
      * @param string $code
      * @param array $websiteData
-     * @return Website
+     * @return Website|null null when the website failed; the error is on $result
      * @SuppressWarnings(PHPMD)
      */
     protected function processWebsite($code, $websiteData, ComponentMode $mode, bool $dryRun, ComponentResult $result)
@@ -192,13 +199,14 @@ class Websites implements ComponentInterface, ExportableComponentInterface
         } catch (ComponentException $e) {
             $this->log->logError($e->getMessage(), $logNest);
             $result->addError($e->getMessage());
+            return null;
         }
     }
 
     /**
      * @param array $storeGroupData
      * @param Website $website
-     * @return Group
+     * @return Group|null null when the store group failed; the error is on $result
      * @SuppressWarnings(PHPMD)
      */
     protected function processStoreGroup(
@@ -311,6 +319,7 @@ class Websites implements ComponentInterface, ExportableComponentInterface
         } catch (ComponentException $e) {
             $this->log->logError($e->getMessage(), $logNest);
             $result->addError($e->getMessage());
+            return null;
         }
     }
 
@@ -318,7 +327,7 @@ class Websites implements ComponentInterface, ExportableComponentInterface
      * @param $code
      * @param $storeViewData
      * @param Group $storeGroup
-     * @return Store
+     * @return Store|null null when the store view failed; the error is on $result
      * @SuppressWarnings(PHPMD)
      */
     protected function processStoreView(
@@ -429,6 +438,7 @@ class Websites implements ComponentInterface, ExportableComponentInterface
         } catch (ComponentException $e) {
             $this->log->logError($e->getMessage(), $logNest);
             $result->addError($e->getMessage());
+            return null;
         }
     }
 

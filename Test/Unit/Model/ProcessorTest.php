@@ -354,6 +354,36 @@ class ProcessorTest extends TestCase
         $this->assertSame(['group' => ['name' => 'VIP']], $seen);
     }
 
+    public function testUnsupportedSourceTypeRaisesComponentException(): void
+    {
+        $relative = 'var/configurator-test-' . uniqid() . '.xml';
+        if (!is_dir($this->root . '/var')) {
+            mkdir($this->root . '/var', 0777, true);
+        }
+        file_put_contents($this->root . '/' . $relative, '<config/>');
+
+        $thrown = null;
+        $component = $this->createMock(ComponentInterface::class);
+        $component->method('execute')->willReturnCallback(static function (ComponentContext $context) use (&$thrown) {
+            try {
+                $context->getData();
+            } catch (\Throwable $e) {
+                $thrown = $e;
+            }
+            return new ComponentResult();
+        });
+        $this->componentList->method('getComponent')->willReturn($component);
+
+        try {
+            // An explicit `type:` the processor cannot parse.
+            $this->processor->runComponent('config', ['type' => 'xml', 'sources' => [$relative]]);
+        } finally {
+            unlink($this->root . '/' . $relative);
+        }
+
+        $this->assertInstanceOf(ComponentException::class, $thrown);
+    }
+
     public function testIgnoreMissingFilesDoesNotSkipRefusedRemoteSource(): void
     {
         // The flag is for missing local files; a remote source refused for security

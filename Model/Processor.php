@@ -661,6 +661,8 @@ class Processor
                 return $this->parseJsonData($sourceData);
             }
         }
+
+        throw new ComponentException(sprintf('Source "%s" has an unsupported type "%s".', $source, $sourceType));
     }
 
     /**
