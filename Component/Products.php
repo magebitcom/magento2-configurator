@@ -241,6 +241,13 @@ class Products implements ComponentInterface
 
         try {
             $import = $this->importerFactory->create();
+        } catch (\Exception $e) {
+            $this->log->logError($e->getMessage());
+            $result->addError(sprintf('Product import failed: %s', $e->getMessage()));
+            return $result;
+        }
+
+        try {
             $import->setMultipleValueSeparator(self::SEPARATOR);
             $import->processImport($validatedProducts);
         } catch (\Exception $e) {

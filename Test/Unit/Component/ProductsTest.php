@@ -119,6 +119,43 @@ class ProductsTest extends TestCase
         $this->assertSame(0, $result->getSkipped());
     }
 
+    public function testImporterCreationFailureIsRecordedAsError(): void
+    {
+        // The first importer validates the rows; creating the second, which runs
+        // the import, fails. The run must report the error instead of crashing.
+        $this->givenNoExistingSkus();
+        $validatorImporter = $this->createMock(Importer::class);
+        $validatorImporter->method('setMultipleValueSeparator')->willReturnSelf();
+        $validatorImporter->expects($this->never())->method('processImport');
+        $calls = 0;
+        $this->importerFactory->method('create')->willReturnCallback(
+            static function () use (&$calls, $validatorImporter): Importer {
+                if (++$calls > 1) {
+                    throw new \Exception('boom');
+                }
+
+                return $validatorImporter;
+            }
+        );
+        $validator = $this->createMock(Validator::class);
+        $validator->method('getValidatedImport')->willReturnCallback(
+            static fn (Importer $i, array $lines): array => $lines
+        );
+        $validator->method('getRemovedRows')->willReturn([]);
+        $this->validatorFactory->method('create')->willReturn($validator);
+        $this->sourceItemsSave->expects($this->never())->method('execute');
+
+        $result = $this->execute(
+            $this->csv(['sku', 'name'], [['widget-1', 'Widget One']]),
+            false,
+            ComponentMode::Maintain
+        );
+
+        $this->assertFalse($result->isSuccessful());
+        $this->assertCount(1, $result->getErrors());
+        $this->assertStringContainsString('boom', $result->getErrors()[0]);
+    }
+
     public function testSkipsRowWithWrongColumnCount(): void
     {
         // A row whose cell count differs from the header is gated out by SKU

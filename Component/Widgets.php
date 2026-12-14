@@ -255,7 +255,7 @@ class Widgets implements ComponentInterface, ExportableComponentInterface
     public function getWidgetByInstanceTypeAndTitle($widgetInstanceType, $widgetTitle): ?DataObject
     {
         // Clear any existing filters applied to the widget collection
-        $this->widgetCollection->getSelect()->reset(\Zend_Db_Select::WHERE);
+        $this->widgetCollection->getSelect()->reset(\Magento\Framework\DB\Select::WHERE);
         $this->widgetCollection->removeAllItems();
 
         // Filter widget collection
