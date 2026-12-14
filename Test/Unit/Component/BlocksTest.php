@@ -436,7 +436,9 @@ class BlocksTest extends TestCase
             $this->assertNotEmpty($context->getErrors());
             $this->assertFileDoesNotExist($outside . '/footer.html');
         } finally {
-            @unlink($outside . '/footer.html');
+            if (file_exists($outside . '/footer.html')) {
+                unlink($outside . '/footer.html');
+            }
             unlink($link);
             rmdir($outside);
             if ($createdDir) {
@@ -463,7 +465,9 @@ class BlocksTest extends TestCase
             $this->assertNotEmpty($context->getErrors());
             $this->assertFileDoesNotExist($outside);
         } finally {
-            @unlink($outside);
+            if (file_exists($outside)) {
+                unlink($outside);
+            }
             unlink($this->root . '/' . $dir . '/tpl-block.html');
             rmdir($this->root . '/' . $dir);
         }

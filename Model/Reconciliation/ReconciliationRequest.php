@@ -16,7 +16,7 @@ use Magebit\Configurator\Api\ComponentMode;
  * Immutable description of a single entity a component is about to reconcile.
  * Bundled into one object so the gate's signature stays stable as inputs grow.
  */
-final class ReconciliationRequest
+class ReconciliationRequest
 {
     /**
      * @param string $alias Component alias, e.g. 'config'. Prefixed onto the version id.

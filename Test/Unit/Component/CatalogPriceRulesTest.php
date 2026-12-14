@@ -28,39 +28,6 @@ use Magento\CatalogRule\Model\RuleFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
-// Magento\CatalogRule\Model\RuleFactory is a DI-generated factory; nothing in the
-// unit-test environment guarantees it has been generated, so PHPUnit's
-// reflection-based mock builder may not find it. Provide a minimal stub matching
-// the generated factory signature (create() yields a Rule model) so the component
-// can be constructed and the factory mocked.
-if (!class_exists(RuleFactory::class)) {
-    eval(
-        'namespace Magento\CatalogRule\Model;'
-        . ' class RuleFactory {'
-        . ' public function create(array $data = []) {} }'
-    );
-}
-
-// The processor's removal path is exercised against a real CatalogRuleRepository
-// and Job. As with RuleFactory above, these Magento types are not guaranteed to
-// exist in the unit-test environment, so provide minimal stubs matching the
-// signatures the processor relies on (deleteById/save, applyAll).
-if (!interface_exists(CatalogRuleRepositoryInterface::class)) {
-    eval(
-        'namespace Magento\CatalogRule\Api;'
-        . ' interface CatalogRuleRepositoryInterface {'
-        . ' public function save($rule);'
-        . ' public function deleteById($ruleId); }'
-    );
-}
-
-if (!class_exists(Job::class)) {
-    eval(
-        'namespace Magento\CatalogRule\Model\Rule;'
-        . ' class Job { public function applyAll() {} }'
-    );
-}
-
 class CatalogPriceRulesTest extends TestCase
 {
     private CatalogPriceRulesProcessor&MockObject $processor;

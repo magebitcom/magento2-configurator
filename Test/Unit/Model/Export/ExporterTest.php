@@ -12,23 +12,14 @@ namespace Magebit\Configurator\Test\Unit\Model\Export;
 
 use Magebit\Configurator\Api\ComponentInterface;
 use Magebit\Configurator\Api\ComponentListInterface;
-use Magebit\Configurator\Api\ExportableComponentInterface;
 use Magebit\Configurator\Api\LoggerInterface;
 use Magebit\Configurator\Model\Export\ExportContext;
 use Magebit\Configurator\Model\Export\Exporter;
+use Magebit\Configurator\Test\Unit\Double\ExportableComponentStub;
 use Magento\Framework\App\Filesystem\DirectoryList;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
-
-/**
- * An exportable component for use in these tests: it returns whatever data it
- * was primed with, and records the ExportContext it last received so the test
- * can assert on full vs refresh behaviour.
- */
-interface ExportableComponentStub extends ComponentInterface, ExportableComponentInterface
-{
-}
 
 class ExporterTest extends TestCase
 {
