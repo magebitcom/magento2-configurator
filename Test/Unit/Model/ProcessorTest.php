@@ -354,6 +354,44 @@ class ProcessorTest extends TestCase
         $this->assertSame(['group' => ['name' => 'VIP']], $seen);
     }
 
+    public function testCsvSourceParsesWithoutDeprecationAndKeepsBackslashEscape(): void
+    {
+        $relative = 'var/configurator-test-' . uniqid() . '.csv';
+        if (!is_dir($this->root . '/var')) {
+            mkdir($this->root . '/var', 0777, true);
+        }
+        file_put_contents($this->root . '/' . $relative, "name,note\nVIP,\"say \\\"hi\\\"\"\n");
+
+        $seen = null;
+        $thrown = null;
+        $component = $this->createMock(ComponentInterface::class);
+        $component->method('execute')->willReturnCallback(
+            static function (ComponentContext $context) use (&$seen, &$thrown) {
+                try {
+                    $seen = $context->getData();
+                } catch (\Throwable $e) {
+                    $thrown = $e;
+                }
+                return new ComponentResult();
+            }
+        );
+        $this->componentList->method('getComponent')->willReturn($component);
+
+        // Magento's developer mode turns deprecations into exceptions; do the same here.
+        set_error_handler(static function (int $errno, string $message): bool {
+            throw new \ErrorException($message, 0, $errno);
+        }, E_DEPRECATED);
+        try {
+            $this->processor->runComponent('config', ['sources' => [$relative]]);
+        } finally {
+            restore_error_handler();
+            unlink($this->root . '/' . $relative);
+        }
+
+        $this->assertNull($thrown, $thrown ? $thrown->getMessage() : '');
+        $this->assertSame([['name', 'note'], ['VIP', 'say \\"hi\\"']], $seen);
+    }
+
     public function testUnsupportedSourceTypeRaisesComponentException(): void
     {
         $relative = 'var/configurator-test-' . uniqid() . '.xml';

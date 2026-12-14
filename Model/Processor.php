@@ -860,8 +860,9 @@ class Processor
             return $this->openRemoteSource((string) $source)[0];
         }
 
+        // Local sources resolve against the Magento root, like the existence check and the other parsers.
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
-        return fopen($source, 'r');
+        return fopen($this->directoryList->getRoot() . '/' . $source, 'r');
     }
 
     /**
@@ -875,12 +876,12 @@ class Processor
 
         // Read the header row
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
-        $headerRow = fgetcsv($handle);
+        $headerRow = fgetcsv($handle, null, ',', '"', '\\');
         $csvData = [$headerRow];
 
         // Read all other rows and build up an array, with row headers as keys
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
-        while (($csvLine = fgetcsv($handle)) !== false) {
+        while (($csvLine = fgetcsv($handle, null, ',', '"', '\\')) !== false) {
             $csvRow = [];
 
             foreach (array_keys($headerRow) as $key) {
