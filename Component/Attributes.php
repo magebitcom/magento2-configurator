@@ -25,6 +25,7 @@ use Magento\Eav\Api\AttributeRepositoryInterface;
 use Magento\Eav\Setup\EavSetup;
 use Magento\Framework\Api\SearchCriteriaBuilder;
 use Magento\Framework\Exception\NoSuchEntityException;
+use Magento\Catalog\Model\ResourceModel\Attribute as CatalogAttributeResource;
 use Magento\Catalog\Model\ResourceModel\Eav\Attribute;
 use Magento\Eav\Model\Config as EavConfig;
 use Magento\Eav\Model\ResourceModel\Entity\Attribute\Option\CollectionFactory as AttrOptionCollectionFactory;
@@ -124,7 +125,8 @@ class Attributes implements ComponentInterface, ExportableComponentInterface
         protected readonly EavConfig $eavConfig,
         protected readonly ReconciliationGate $gate,
         protected readonly SearchCriteriaBuilder $searchCriteriaBuilder,
-        protected readonly SwatchHelper $swatchHelper
+        protected readonly SwatchHelper $swatchHelper,
+        private readonly CatalogAttributeResource $catalogAttributeResource
     ) {
     }
 
@@ -628,7 +630,7 @@ class Attributes implements ComponentInterface, ExportableComponentInterface
             return;
         }
         $attribute->addData($attributeData);
-        $attribute->getResource()->save($attribute);
+        $this->catalogAttributeResource->save($attribute);
     }
 
     /**
@@ -654,7 +656,7 @@ class Attributes implements ComponentInterface, ExportableComponentInterface
             return;
         }
         $attribute->addData($attributeData);
-        $attribute->getResource()->save($attribute);
+        $this->catalogAttributeResource->save($attribute);
     }
 
 

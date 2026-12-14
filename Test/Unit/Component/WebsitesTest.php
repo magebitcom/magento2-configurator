@@ -25,6 +25,8 @@ use Magento\Store\Model\GroupFactory;
 use Magento\Store\Model\ResourceModel\Group as GroupResource;
 use Magento\Store\Model\ResourceModel\Store as StoreResource;
 use Magento\Store\Model\ResourceModel\Website as WebsiteResource;
+use Magento\Store\Model\ResourceModel\Website\Collection as WebsiteCollection;
+use Magento\Store\Model\ResourceModel\Website\CollectionFactory as WebsiteCollectionFactory;
 use Magento\Store\Model\Store;
 use Magento\Store\Model\StoreFactory;
 use Magento\Store\Model\Website;
@@ -40,6 +42,10 @@ class WebsitesTest extends TestCase
     private StoreFactory&MockObject $storeFactory;
     private GroupFactory&MockObject $groupFactory;
     private LoggerInterface&MockObject $log;
+    private WebsiteResource&MockObject $websiteResource;
+    private GroupResource&MockObject $groupResource;
+    private StoreResource&MockObject $storeResource;
+    private WebsiteCollectionFactory&MockObject $websiteCollectionFactory;
     private Websites $component;
 
     protected function setUp(): void
@@ -62,6 +68,13 @@ class WebsitesTest extends TestCase
             ->onlyMethods(['create'])
             ->getMock();
         $this->log = $this->createMock(LoggerInterface::class);
+        $this->websiteResource = $this->createMock(WebsiteResource::class);
+        $this->groupResource = $this->createMock(GroupResource::class);
+        $this->storeResource = $this->createMock(StoreResource::class);
+        $this->websiteCollectionFactory = $this->getMockBuilder(WebsiteCollectionFactory::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['create'])
+            ->getMock();
 
         // Real gate over a version store that always reports "not newer".
         $versionManagement = $this->createMock(VersionManagementInterface::class);
@@ -75,29 +88,33 @@ class WebsitesTest extends TestCase
             $this->storeFactory,
             $this->groupFactory,
             $this->log,
-            $gate
+            $gate,
+            $this->websiteResource,
+            $this->groupResource,
+            $this->storeResource,
+            $this->websiteCollectionFactory
         );
     }
 
     public function testCreatesFullHierarchyWhenNothingExists(): void
     {
         // Nothing exists: website, group, store view all load empty (getId null).
-        $websiteResource = $this->createMock(WebsiteResource::class);
+        $websiteResource = $this->websiteResource;
         $websiteResource->expects($this->once())->method('save');
-        $website = $this->givenWebsite(null, ['name' => 'Main Website'], $websiteResource);
+        $website = $this->givenWebsite(null, ['name' => 'Main Website']);
 
-        $groupResource = $this->createMock(GroupResource::class);
+        $groupResource = $this->groupResource;
         // Saved once on create + once when (re)pointing the default store.
         $groupResource->expects($this->exactly(2))->method('save');
         // New group: getId stays falsy (null) throughout creation.
-        $group = $this->givenGroup(null, ['name' => 'Main Store'], $groupResource);
+        $group = $this->givenGroup(null, ['name' => 'Main Store']);
         $group->method('getId')->willReturn(null);
         $group->method('getDefaultStoreId')->willReturn(null);
 
-        $storeResource = $this->createMock(StoreResource::class);
+        $storeResource = $this->storeResource;
         $storeResource->expects($this->once())->method('save');
         // New store: no existing group id, so it matches the new group's null id (no repoint).
-        $storeView = $this->givenStore(null, ['name' => 'Default'], $storeResource, null);
+        $storeView = $this->givenStore(null, ['name' => 'Default'], null);
 
         // setDefaultStore reloads the default store view by code; null group id matches the new group.
         $defaultStore = $this->createMock(Store::class);
@@ -109,6 +126,11 @@ class WebsitesTest extends TestCase
         $this->storeFactory->method('create')->willReturnOnConsecutiveCalls($storeView, $defaultStore);
         $this->websiteFactory->method('create')->willReturn($website);
         $this->groupFactory->method('create')->willReturn($group);
+
+        // Every lookup goes through the resource models.
+        $websiteResource->expects($this->once())->method('load')->with($website, 'base', 'code');
+        $groupResource->expects($this->once())->method('load')->with($group, 'Main Store', 'name');
+        $storeResource->expects($this->exactly(2))->method('load')->with($this->anything(), 'default', 'code');
 
         // Creating new scope entities flags a price reindex; provide the indexer process.
         $this->givenIndexer();
@@ -122,16 +144,16 @@ class WebsitesTest extends TestCase
     public function testCreateModeProtectsExistingWebsite(): void
     {
         // Website already exists -> create mode skips modifying it (gate isSkip).
-        $website = $this->givenWebsite(1, ['name' => 'Main Website'], null);
+        $website = $this->givenWebsite(1, ['name' => 'Main Website']);
         $this->websiteFactory->method('create')->willReturn($website);
 
         // Existing group is likewise protected.
-        $group = $this->givenGroup(11, ['name' => 'Main Store'], null);
+        $group = $this->givenGroup(11, ['name' => 'Main Store']);
         $group->method('getDefaultStoreId')->willReturn(7);
         $this->groupFactory->method('create')->willReturn($group);
 
         // Store view already exists -> protected too.
-        $storeView = $this->givenStore(7, ['name' => 'Default'], null);
+        $storeView = $this->givenStore(7, ['name' => 'Default']);
 
         // default-store lookup reloads the same code, belongs to group, already set.
         $defaultStore = $this->createMock(Store::class);
@@ -151,17 +173,17 @@ class WebsitesTest extends TestCase
     public function testMaintainModeUpdatesExistingDifferingWebsite(): void
     {
         // Existing website with a name that differs from the source -> maintain updates it.
-        $websiteResource = $this->createMock(WebsiteResource::class);
+        $websiteResource = $this->websiteResource;
         $websiteResource->expects($this->once())->method('save');
-        $website = $this->givenWebsite(1, ['name' => 'Old Name'], $websiteResource);
+        $website = $this->givenWebsite(1, ['name' => 'Old Name']);
         $this->websiteFactory->method('create')->willReturn($website);
 
         // Existing group unchanged, existing store unchanged -> they skip; default store already set.
-        $group = $this->givenGroup(11, ['name' => 'Main Store'], null);
+        $group = $this->givenGroup(11, ['name' => 'Main Store']);
         $group->method('getDefaultStoreId')->willReturn(7);
         $this->groupFactory->method('create')->willReturn($group);
 
-        $storeView = $this->givenStore(7, ['name' => 'Default'], null);
+        $storeView = $this->givenStore(7, ['name' => 'Default']);
         $defaultStore = $this->createMock(Store::class);
         $defaultStore->method('getId')->willReturn(7);
         $defaultStore->method('getStoreGroupId')->willReturn(11);
@@ -177,21 +199,21 @@ class WebsitesTest extends TestCase
     public function testDryRunDoesNotPersist(): void
     {
         // Brand-new hierarchy in dry-run: intent recorded, but nothing saved.
-        $websiteResource = $this->createMock(WebsiteResource::class);
+        $websiteResource = $this->websiteResource;
         $websiteResource->expects($this->never())->method('save');
-        $website = $this->givenWebsite(null, ['name' => 'Main Website'], $websiteResource);
+        $website = $this->givenWebsite(null, ['name' => 'Main Website']);
         $this->websiteFactory->method('create')->willReturn($website);
 
-        $groupResource = $this->createMock(GroupResource::class);
+        $groupResource = $this->groupResource;
         $groupResource->expects($this->never())->method('save');
-        $group = $this->givenGroup(null, ['name' => 'Main Store'], $groupResource);
+        $group = $this->givenGroup(null, ['name' => 'Main Store']);
         $group->method('getId')->willReturn(null);
         $group->method('getDefaultStoreId')->willReturn(null);
         $this->groupFactory->method('create')->willReturn($group);
 
-        $storeResource = $this->createMock(StoreResource::class);
+        $storeResource = $this->storeResource;
         $storeResource->expects($this->never())->method('save');
-        $storeView = $this->givenStore(null, ['name' => 'Default'], $storeResource, null);
+        $storeView = $this->givenStore(null, ['name' => 'Default'], null);
 
         $defaultStore = $this->createMock(Store::class);
         $defaultStore->method('getId')->willReturn(7);
@@ -237,10 +259,7 @@ class WebsitesTest extends TestCase
         $website->method('getName')->willReturn('Main Website');
         $website->method('getGroups')->willReturn([$group]);
 
-        // websiteFactory->create()->getCollection() yields the website list.
-        $collectionWebsite = $this->createMock(Website::class);
-        $collectionWebsite->method('getCollection')->willReturn([$website]);
-        $this->websiteFactory->method('create')->willReturn($collectionWebsite);
+        $this->givenWebsiteCollection([$website]);
 
         $out = $this->component->export(new ExportContext([], true, null, false));
 
@@ -271,9 +290,7 @@ class WebsitesTest extends TestCase
         $other = $this->createMock(Website::class);
         $other->method('getCode')->willReturn('us_site');
 
-        $collectionWebsite = $this->createMock(Website::class);
-        $collectionWebsite->method('getCollection')->willReturn([$matching, $other]);
-        $this->websiteFactory->method('create')->willReturn($collectionWebsite);
+        $this->givenWebsiteCollection([$matching, $other]);
 
         $out = $this->component->export(new ExportContext([], true, 'eu_', false));
 
@@ -433,6 +450,16 @@ class WebsitesTest extends TestCase
     }
 
     /**
+     * @param Website[] $websites
+     */
+    private function givenWebsiteCollection(array $websites): void
+    {
+        $collection = $this->createMock(WebsiteCollection::class);
+        $collection->method('getIterator')->willReturn(new \ArrayIterator($websites));
+        $this->websiteCollectionFactory->expects($this->once())->method('create')->willReturn($collection);
+    }
+
+    /**
      * Stub the indexer factory so a triggered price reindex runs without error.
      */
     private function givenIndexer(): void
@@ -448,17 +475,13 @@ class WebsitesTest extends TestCase
     /**
      * @param array<string,mixed> $data data the model reports via getData()
      */
-    private function givenWebsite(?int $id, array $data, ?WebsiteResource $resource): Website&MockObject
+    private function givenWebsite(?int $id, array $data): Website&MockObject
     {
         $website = $this->createMock(Website::class);
         $website->method('getId')->willReturn($id);
-        $website->method('load')->willReturnSelf();
         $website->method('setData')->willReturnSelf();
         $website->method('setCode')->willReturnSelf();
         $website->method('getData')->willReturn($data);
-        if ($resource !== null) {
-            $website->method('getResource')->willReturn($resource);
-        }
 
         return $website;
     }
@@ -466,21 +489,17 @@ class WebsitesTest extends TestCase
     /**
      * @param array<string,mixed> $data data the model reports via getData()
      */
-    private function givenGroup(?int $id, array $data, ?GroupResource $resource): Group&MockObject
+    private function givenGroup(?int $id, array $data): Group&MockObject
     {
         $group = $this->createMock(Group::class);
         // getId may be overridden by callers that need a concrete value post-create.
         if ($id !== null) {
             $group->method('getId')->willReturn($id);
         }
-        $group->method('load')->willReturnSelf();
         $group->method('setData')->willReturnSelf();
         $group->method('setWebsite')->willReturnSelf();
         $group->method('getData')->willReturn($data);
         $group->method('getName')->willReturn($data['name'] ?? '');
-        if ($resource !== null) {
-            $group->method('getResource')->willReturn($resource);
-        }
 
         return $group;
     }
@@ -488,11 +507,10 @@ class WebsitesTest extends TestCase
     /**
      * @param array<string,mixed> $data data the model reports via getData()
      */
-    private function givenStore(?int $id, array $data, ?StoreResource $resource, ?int $groupId = 11): Store&MockObject
+    private function givenStore(?int $id, array $data, ?int $groupId = 11): Store&MockObject
     {
         $store = $this->createMock(Store::class);
         $store->method('getId')->willReturn($id);
-        $store->method('load')->willReturnSelf();
         $store->method('setData')->willReturnSelf();
         $store->method('setCode')->willReturnSelf();
         $store->method('setGroup')->willReturnSelf();
@@ -500,9 +518,6 @@ class WebsitesTest extends TestCase
         // Store view's group id; matched to the group so no repoint occurs in the exists path.
         $store->method('getStoreGroupId')->willReturn($groupId);
         $store->method('getCode')->willReturn($data['code'] ?? 'default');
-        if ($resource !== null) {
-            $store->method('getResource')->willReturn($resource);
-        }
 
         return $store;
     }

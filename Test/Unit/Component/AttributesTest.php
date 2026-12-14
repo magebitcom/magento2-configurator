@@ -18,6 +18,7 @@ use Magebit\Configurator\Model\ComponentContext;
 use Magebit\Configurator\Model\ComponentResult;
 use Magebit\Configurator\Model\Export\ExportContext;
 use Magebit\Configurator\Model\Reconciliation\ReconciliationGate;
+use Magento\Catalog\Model\ResourceModel\Attribute as CatalogAttributeResource;
 use Magento\Catalog\Model\ResourceModel\Eav\Attribute;
 use Magento\Eav\Api\AttributeRepositoryInterface;
 use Magento\Eav\Api\Data\AttributeInterface;
@@ -41,6 +42,7 @@ class AttributesTest extends TestCase
     private EavConfig&MockObject $eavConfig;
     private SearchCriteriaBuilder&MockObject $searchCriteriaBuilder;
     private SwatchHelper&MockObject $swatchHelper;
+    private CatalogAttributeResource&MockObject $catalogAttributeResource;
     private Attributes $component;
 
     protected function setUp(): void
@@ -55,6 +57,7 @@ class AttributesTest extends TestCase
         $this->eavConfig = $this->createMock(EavConfig::class);
         $this->searchCriteriaBuilder = $this->createMock(SearchCriteriaBuilder::class);
         $this->swatchHelper = $this->createMock(SwatchHelper::class);
+        $this->catalogAttributeResource = $this->createMock(CatalogAttributeResource::class);
 
         // Fluent builder: addFilter() chains, create() yields a criteria.
         $this->searchCriteriaBuilder->method('addFilter')->willReturnSelf();
@@ -73,8 +76,25 @@ class AttributesTest extends TestCase
             $this->eavConfig,
             $gate,
             $this->searchCriteriaBuilder,
-            $this->swatchHelper
+            $this->swatchHelper,
+            $this->catalogAttributeResource
         );
+    }
+
+    public function testSwatchConversionSavesThroughTheAttributeResourceModel(): void
+    {
+        $attribute = $this->getMockBuilder(Attribute::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getId', 'addData'])
+            ->getMock();
+        $attribute->method('getId')->willReturn(null);
+        $this->eavConfig->method('getAttribute')->with('catalog_product', 'color')->willReturn($attribute);
+
+        $this->catalogAttributeResource->expects($this->exactly(2))->method('save')->with($attribute);
+
+        $config = ['option' => ['values' => []]];
+        $this->component->convertToTextSwatch('color', $config, false);
+        $this->component->convertToVisualSwatch('color', $config, false);
     }
 
     public function testCreatesAttributeWhenItDoesNotExist(): void

@@ -17,6 +17,7 @@ use Magebit\Configurator\Component\CustomerAttributes;
 use Magebit\Configurator\Model\ComponentContext;
 use Magebit\Configurator\Model\ComponentResult;
 use Magebit\Configurator\Model\Reconciliation\ReconciliationGate;
+use Magento\Catalog\Model\ResourceModel\Attribute as CatalogAttributeResource;
 use Magento\Customer\Model\ResourceModel\Attribute as AttributeResource;
 use Magento\Customer\Setup\CustomerSetup;
 use Magento\Customer\Setup\CustomerSetupFactory;
@@ -76,7 +77,8 @@ class CustomerAttributesTest extends TestCase
             $this->eavConfig,
             $gate,
             $this->searchCriteriaBuilder,
-            $this->swatchHelper
+            $this->swatchHelper,
+            $this->createMock(CatalogAttributeResource::class)
         );
     }
 

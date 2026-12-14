@@ -21,9 +21,13 @@ use Magebit\Configurator\Component\Product\ValidatorFactory;
 use Magebit\Configurator\Component\Products;
 use Magebit\Configurator\Model\ComponentContext;
 use Magebit\Configurator\Model\ComponentResult;
+use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\ProductFactory;
+use Magento\Catalog\Model\ResourceModel\Product as ProductResource;
 use Magento\Catalog\Model\ResourceModel\Product\Collection as ProductCollection;
 use Magento\Catalog\Model\ResourceModel\Product\CollectionFactory as ProductCollectionFactory;
+use Magento\Eav\Model\Entity\Attribute\AbstractAttribute;
+use Magento\Eav\Model\Entity\Attribute\Frontend\AbstractFrontend;
 use Magento\InventoryApi\Api\Data\SourceItemInterfaceFactory;
 use Magento\InventoryApi\Api\SourceItemsSaveInterface;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -40,6 +44,7 @@ class ProductsTest extends TestCase
     private ProductCollectionFactory&MockObject $productCollectionFactory;
     private SourceItemInterfaceFactory&MockObject $sourceItemFactory;
     private SourceItemsSaveInterface&MockObject $sourceItemsSave;
+    private ProductResource&MockObject $productResource;
     private Products $component;
 
     protected function setUp(): void
@@ -68,6 +73,7 @@ class ProductsTest extends TestCase
             ->onlyMethods(['create'])
             ->getMock();
         $this->sourceItemsSave = $this->createMock(SourceItemsSaveInterface::class);
+        $this->productResource = $this->createMock(ProductResource::class);
 
         // Image is a passthrough in these tests: a configured image value comes
         // back unchanged so prepared rows are predictable.
@@ -82,8 +88,35 @@ class ProductsTest extends TestCase
             $this->log,
             $this->productCollectionFactory,
             $this->sourceItemFactory,
-            $this->sourceItemsSave
+            $this->sourceItemsSave,
+            $this->productResource
         );
+    }
+
+    public function testConfigurableVariationsLoadChildrenThroughTheResourceModel(): void
+    {
+        $child = $this->getMockBuilder(Product::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getId', 'hasData'])
+            ->getMock();
+        $child->method('getId')->willReturn(12);
+        $child->method('hasData')->with('color')->willReturn(true);
+        $this->productFactory->method('create')->willReturn($child);
+        $this->productResource->method('getIdBySku')->with('child-1')->willReturn(12);
+        $this->productResource->expects($this->once())->method('load')->with($child, 12);
+
+        $frontend = $this->createMock(AbstractFrontend::class);
+        $frontend->method('getValue')->with($child)->willReturn('Red');
+        $attribute = $this->createMock(AbstractAttribute::class);
+        $attribute->method('getFrontend')->willReturn($frontend);
+        $this->productResource->method('getAttribute')->with('color')->willReturn($attribute);
+
+        $variations = $this->component->constructConfigurableVariations([
+            'associated_products' => 'child-1',
+            'configurable_attributes' => 'color',
+        ]);
+
+        $this->assertSame('sku=child-1;color=Red', $variations);
     }
 
     public function testRecordsErrorWhenHeaderRowMissing(): void
