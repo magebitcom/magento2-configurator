@@ -25,6 +25,7 @@ use Magebit\Configurator\Model\Reconciliation\ReconciliationRequest;
 use Magento\Cms\Api\Data\PageInterface;
 use Magento\Cms\Api\Data\PageInterfaceFactory;
 use Magento\Cms\Api\PageRepositoryInterface;
+use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\Escaper;
 use Magento\Framework\Exception\LocalizedException;
@@ -96,6 +97,7 @@ class Pages implements ComponentInterface, ExportableComponentInterface
         private readonly ResourceConnection $resourceConnection,
         private readonly MetadataPool $metadataPool,
         private readonly Emulation $emulation,
+        private readonly DirectoryList $directoryList,
     ) {
         if (class_exists('Hyva\Theme\Model\ViewModelRegistry')) {
             $this->viewModelRegistry = $this->objectManager->create('Hyva\Theme\Model\ViewModelRegistry');
@@ -226,7 +228,7 @@ class Pages implements ComponentInterface, ExportableComponentInterface
                         if ($key == "source") {
                             $key = 'content';
 
-                            $file = BP . '/' . $value;
+                            $file = $this->directoryList->getRoot() . '/' . $value;
 
                             if (!$this->filesystem->exists($file)) {
                                 return;
@@ -590,7 +592,7 @@ class Pages implements ComponentInterface, ExportableComponentInterface
      */
     private function writeSourceContent(string $source, string $content, bool $dryRun): bool
     {
-        $path = BP . '/' . ltrim($source, '/');
+        $path = $this->directoryList->getRoot() . '/' . ltrim($source, '/');
 
         if (SourceContentGuard::containsPhp($content)) {
             $this->reportExportError(sprintf(
@@ -641,8 +643,9 @@ class Pages implements ComponentInterface, ExportableComponentInterface
      */
     private function isInsideExportFolder(string $source): bool
     {
-        $path = BP . '/' . $source;
-        if (SourceContentGuard::isInsideDirectory($path, BP . '/' . self::EXPORT_CONTENT_DIR)) {
+        $root = $this->directoryList->getRoot();
+        $path = $root . '/' . $source;
+        if (SourceContentGuard::isInsideDirectory($path, $root . '/' . self::EXPORT_CONTENT_DIR)) {
             return true;
         }
 

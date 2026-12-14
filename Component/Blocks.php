@@ -26,9 +26,12 @@ use Magento\Cms\Api\BlockRepositoryInterface;
 use Magento\Cms\Api\Data\BlockInterfaceFactory;
 use Magento\Cms\Model\Block;
 use Magento\Cms\Model\ResourceModel\Block\Collection;
+use Magento\Cms\Model\ResourceModel\Block\CollectionFactory as BlockCollectionFactory;
+use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\Escaper;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\ObjectManagerInterface;
+use Magento\Store\Model\ResourceModel\Store as StoreResource;
 use Magento\Store\Model\Store;
 use Symfony\Component\Filesystem\Filesystem;
 
@@ -57,7 +60,10 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
         private readonly Filesystem $filesystem,
         private readonly Escaper $escaper,
         private readonly ReconciliationGate $gate,
-        private readonly ObjectManagerInterface $objectManager
+        private readonly ObjectManagerInterface $objectManager,
+        private readonly BlockCollectionFactory $blockCollectionFactory,
+        private readonly StoreResource $storeResource,
+        private readonly DirectoryList $directoryList
     ) {
         if (class_exists('Hyva\Theme\Model\ViewModelRegistry')) {
             $this->viewModelRegistry = $this->objectManager->create('Hyva\Theme\Model\ViewModelRegistry');
@@ -112,7 +118,7 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
                 $this->log->logComment(sprintf("Checking for existing blocks with identifier '%s'", $identifier));
 
                 // Load a collection blocks
-                $blocks = $this->blockFactory->create()->getCollection()->addFieldToFilter('identifier', $identifier);
+                $blocks = $this->blockCollectionFactory->create()->addFieldToFilter('identifier', $identifier);
 
                 // Set initial vars
                 $canSave = false;
@@ -180,7 +186,7 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
                     if ($key == "source") {
                         $key = 'content';
 
-                        $file = BP . '/' . $value;
+                        $file = $this->directoryList->getRoot() . '/' . $value;
 
                         if (!$this->filesystem->exists($file)) {
                             return;
@@ -334,7 +340,7 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
             // Use first store as filter to get the block ID.
             // Ideally, we would want to do something more intelligent here.
             $store = $this->getStoreByCode($stores[0]);
-            $blocks = $this->blockFactory->create()->getCollection()
+            $blocks = $this->blockCollectionFactory->create()
                 ->addStoreFilter($store, false)
                 ->addFieldToFilter('identifier', $identifier);
 
@@ -356,7 +362,8 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
     private function getStoreByCode(string $code): Store
     {
         // Load the store object
-        $store = $this->storeManager->load($code, 'code');
+        $store = $this->storeManager;
+        $this->storeResource->load($store, $code, 'code');
 
         // Check if we get back a store ID.
         if (!$store->getId()) {
@@ -479,7 +486,7 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
      */
     private function writeSourceContent(string $source, string $content, bool $dryRun): bool
     {
-        $path = BP . '/' . ltrim($source, '/');
+        $path = $this->directoryList->getRoot() . '/' . ltrim($source, '/');
 
         if (SourceContentGuard::containsPhp($content)) {
             $this->reportExportError(sprintf(
@@ -530,8 +537,9 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
      */
     private function isInsideExportFolder(string $source): bool
     {
-        $path = BP . '/' . $source;
-        if (SourceContentGuard::isInsideDirectory($path, BP . '/' . self::EXPORT_CONTENT_DIR)) {
+        $root = $this->directoryList->getRoot();
+        $path = $root . '/' . $source;
+        if (SourceContentGuard::isInsideDirectory($path, $root . '/' . self::EXPORT_CONTENT_DIR)) {
             return true;
         }
 
@@ -561,7 +569,7 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
      */
     private function exportAll(?string $filter, bool $dryRun): array
     {
-        $collection = $this->blockFactory->create()->getCollection();
+        $collection = $this->blockCollectionFactory->create();
         if ($filter !== null && $filter !== '') {
             $collection->addFieldToFilter('identifier', ['like' => $filter . '%']);
         }
@@ -618,11 +626,11 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
     {
         if (count($stores) > 0) {
             $store = $this->getStoreByCode((string) $stores[0]);
-            $blocks = $this->blockFactory->create()->getCollection()
+            $blocks = $this->blockCollectionFactory->create()
                 ->addStoreFilter($store, false)
                 ->addFieldToFilter('identifier', $identifier);
         } else {
-            $blocks = $this->blockFactory->create()->getCollection()
+            $blocks = $this->blockCollectionFactory->create()
                 ->addFieldToFilter('identifier', $identifier);
         }
 
@@ -643,7 +651,8 @@ class Blocks implements ComponentInterface, ExportableComponentInterface
             if ((int) $storeId === Store::DEFAULT_STORE_ID) {
                 continue;
             }
-            $store = $this->storeManager->load((int) $storeId);
+            $store = $this->storeManager;
+            $this->storeResource->load($store, (int) $storeId);
             if ($store->getId()) {
                 $codes[] = (string) $store->getCode();
             }

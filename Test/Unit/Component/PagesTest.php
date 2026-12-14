@@ -21,6 +21,7 @@ use Magebit\Configurator\Model\Reconciliation\ReconciliationGate;
 use Magento\Cms\Api\Data\PageInterfaceFactory;
 use Magento\Cms\Api\PageRepositoryInterface;
 use Magento\Cms\Model\Page;
+use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\DB\Select;
@@ -34,12 +35,6 @@ use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Filesystem\Filesystem;
 use Magebit\Configurator\Test\Unit\Double\PageStub;
-
-// The component references the global BP base-dir constant (Magento bootstrap defines
-// it in a real app; define a stub here so source/path resolution does not fatal).
-if (!defined('BP')) {
-    define('BP', sys_get_temp_dir());
-}
 
 class PagesTest extends TestCase
 {
@@ -55,6 +50,8 @@ class PagesTest extends TestCase
     private Emulation&MockObject $emulation;
     private AdapterInterface&MockObject $connection;
     private VersionManagementInterface&MockObject $versionManagement;
+    private DirectoryList&MockObject $directoryList;
+    private string $root;
     private Pages $component;
 
     protected function setUp(): void
@@ -70,6 +67,10 @@ class PagesTest extends TestCase
         $this->escaper = $this->createMock(Escaper::class);
         $this->objectManager = $this->createMock(ObjectManagerInterface::class);
         $this->resourceConnection = $this->createMock(ResourceConnection::class);
+        // Source files resolve against the Magento root; point it at the temp dir.
+        $this->root = sys_get_temp_dir();
+        $this->directoryList = $this->createMock(DirectoryList::class);
+        $this->directoryList->method('getRoot')->willReturn($this->root);
         $this->metadataPool = $this->createMock(MetadataPool::class);
         $this->emulation = $this->createMock(Emulation::class);
 
@@ -107,7 +108,8 @@ class PagesTest extends TestCase
             $this->objectManager,
             $this->resourceConnection,
             $this->metadataPool,
-            $this->emulation
+            $this->emulation,
+            $this->directoryList
         );
     }
 
@@ -128,6 +130,22 @@ class PagesTest extends TestCase
         $this->assertTrue($result->isSuccessful());
         $this->assertSame(1, $result->getCreated());
         $this->assertSame(0, $result->getUpdated());
+    }
+
+    public function testSourceFileResolvesAgainstTheMagentoRoot(): void
+    {
+        $this->givenPageLookup(false);
+        $this->pageFactory->method('create')->willReturn($this->givenPageMock([], true));
+
+        // A missing source file stops the page before it is saved.
+        $this->filesystem->expects($this->once())->method('exists')
+            ->with($this->root . '/app/pages/about-us.html')
+            ->willReturn(false);
+        $this->pageRepository->expects($this->never())->method('save');
+
+        $this->execute([
+            'about-us' => ['page' => [['title' => 'About Us', 'source' => 'app/pages/about-us.html']]],
+        ]);
     }
 
     public function testCreateModeProtectsExistingPage(): void
@@ -239,7 +257,8 @@ class PagesTest extends TestCase
             $this->objectManager,
             $this->resourceConnection,
             $this->metadataPool,
-            $this->emulation
+            $this->emulation,
+            $this->directoryList
         );
 
         $this->givenPageLookup(55);

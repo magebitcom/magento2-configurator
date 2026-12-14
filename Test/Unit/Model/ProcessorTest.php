@@ -23,6 +23,7 @@ use Magento\Framework\App\State;
 use Magento\Framework\Module\Dir;
 use Magento\Framework\Module\FullModuleList;
 use Magento\Framework\Module\Manager;
+use Magento\Framework\App\Filesystem\DirectoryList;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -35,6 +36,7 @@ class ProcessorTest extends TestCase
     private Dir&MockObject $dir;
     private Manager&MockObject $manager;
     private VersionManagementInterface&MockObject $versionManagement;
+    private string $root;
     private Processor $processor;
 
     protected function setUp(): void
@@ -46,6 +48,10 @@ class ProcessorTest extends TestCase
         $this->dir = $this->createMock(Dir::class);
         $this->manager = $this->createMock(Manager::class);
         $this->versionManagement = $this->createMock(VersionManagementInterface::class);
+        // Sources resolve against the Magento root; point it at the temp dir.
+        $this->root = sys_get_temp_dir();
+        $directoryList = $this->createMock(DirectoryList::class);
+        $directoryList->method('getRoot')->willReturn($this->root);
 
         $this->processor = new Processor(
             $this->componentList,
@@ -54,7 +60,8 @@ class ProcessorTest extends TestCase
             $this->fullModuleList,
             $this->dir,
             $this->manager,
-            $this->versionManagement
+            $this->versionManagement,
+            $directoryList
         );
 
         $this->processor->setEnvironment('test');
@@ -324,10 +331,10 @@ class ProcessorTest extends TestCase
     public function testJsonSourceWithTopLevelObjectIsParsedAsArray(): void
     {
         $relative = 'var/configurator-test-' . uniqid() . '.json';
-        if (!is_dir(BP . '/var')) {
-            mkdir(BP . '/var', 0777, true);
+        if (!is_dir($this->root . '/var')) {
+            mkdir($this->root . '/var', 0777, true);
         }
-        file_put_contents(BP . '/' . $relative, '{"group": {"name": "VIP"}}');
+        file_put_contents($this->root . '/' . $relative, '{"group": {"name": "VIP"}}');
 
         $seen = null;
         $component = $this->createMock(ComponentInterface::class);
@@ -340,7 +347,7 @@ class ProcessorTest extends TestCase
         try {
             $this->processor->runComponent('config', ['sources' => [$relative]]);
         } finally {
-            unlink(BP . '/' . $relative);
+            unlink($this->root . '/' . $relative);
         }
 
         $this->assertTrue($this->processor->getRunResult()->isSuccessful());

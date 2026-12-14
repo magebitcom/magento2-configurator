@@ -20,6 +20,7 @@ use Magebit\Configurator\Model\Export\ExportContext;
 use Magebit\Configurator\Model\Reconciliation\ReconciliationGate;
 use Magento\Cms\Model\Page as CmsPage;
 use Magento\Cms\Model\PageFactory as CmsPageFactory;
+use Magento\Cms\Model\ResourceModel\Page as PageResource;
 use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\DB\Adapter\AdapterInterface;
@@ -36,6 +37,7 @@ class HyvaPagesTest extends TestCase
     private CmsPageFactory&MockObject $cmsPageFactory;
     private ResourceConnection&MockObject $resourceConnection;
     private DirectoryList&MockObject $directoryList;
+    private PageResource&MockObject $pageResource;
     private ModuleManager&MockObject $moduleManager;
     private LoggerInterface&MockObject $log;
     private AdapterInterface&MockObject $connection;
@@ -53,6 +55,7 @@ class HyvaPagesTest extends TestCase
         $this->moduleManager = $this->createMock(ModuleManager::class);
         $this->log = $this->createMock(LoggerInterface::class);
         $this->objectManager = $this->createMock(ObjectManagerInterface::class);
+        $this->pageResource = $this->createMock(PageResource::class);
 
         // A DB adapter whose fluent select() builder always chains back to itself.
         // persist() writes timestamps via new \Zend_Db_Expr('NOW()'), so no date
@@ -80,7 +83,8 @@ class HyvaPagesTest extends TestCase
             $this->moduleManager,
             $this->log,
             $gate,
-            $this->objectManager
+            $this->objectManager,
+            $this->pageResource
         );
     }
 
@@ -362,7 +366,8 @@ class HyvaPagesTest extends TestCase
     private function givenCmsPage(string $identifier, ?int $pageId): void
     {
         $page = $this->createMock(CmsPage::class);
-        $page->method('load')->with($identifier, 'identifier')->willReturnSelf();
+        $this->pageResource->expects($this->atLeastOnce())->method('load')
+            ->with($page, $identifier, 'identifier');
         $page->method('getId')->willReturn($pageId);
         $this->cmsPageFactory->method('create')->willReturn($page);
     }
