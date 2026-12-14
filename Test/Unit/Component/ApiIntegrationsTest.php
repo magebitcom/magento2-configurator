@@ -29,6 +29,8 @@ use Magento\Integration\Model\ResourceModel\Integration\Collection as Integratio
 use Magento\Integration\Model\ResourceModel\Oauth\Token as TokenResource;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Magebit\Configurator\Test\Unit\Double\IntegrationStub;
+use Magebit\Configurator\Test\Unit\Double\TokenStub;
 
 class ApiIntegrationsTest extends TestCase
 {
@@ -76,11 +78,10 @@ class ApiIntegrationsTest extends TestCase
         $this->givenLookupReturnsId(null);
 
         // Created integration mints a token (creation only).
-        // getConsumerId is a magic data getter, not a declared method -> addMethods().
-        $created = $this->getMockBuilder(IntegrationModel::class)
+        // getConsumerId is a magic data getter, declared on IntegrationStub.
+        $created = $this->getMockBuilder(IntegrationStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getId'])
-            ->addMethods(['getConsumerId'])
+            ->onlyMethods(['getId', 'getConsumerId'])
             ->getMock();
         $created->method('getId')->willReturn(42);
         $created->method('getConsumerId')->willReturn(7);
@@ -93,11 +94,10 @@ class ApiIntegrationsTest extends TestCase
             ->method('grantPermissions')
             ->with(42, ['Magento_Backend::admin']);
 
-        // setType is a magic data setter -> addMethods(); createVerifierToken is declared.
-        $token = $this->getMockBuilder(Token::class)
+        // setType is a magic data setter, declared on TokenStub.
+        $token = $this->getMockBuilder(TokenStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['createVerifierToken'])
-            ->addMethods(['setType'])
+            ->onlyMethods(['createVerifierToken', 'setType'])
             ->getMock();
         $token->expects($this->once())->method('createVerifierToken')->with(7);
         $token->expects($this->once())->method('setType')->with('access');
@@ -404,11 +404,10 @@ class ApiIntegrationsTest extends TestCase
         string $identityUrl
     ): IntegrationModel&MockObject {
         // getName/getEmail/getEndpoint/getIdentityLinkUrl are magic data getters,
-        // not declared methods -> addMethods(); getId is declared on AbstractModel.
-        $integration = $this->getMockBuilder(IntegrationModel::class)
+        // declared on IntegrationStub; getId is declared on AbstractModel.
+        $integration = $this->getMockBuilder(IntegrationStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getId'])
-            ->addMethods(['getName', 'getEmail', 'getEndpoint', 'getIdentityLinkUrl'])
+            ->onlyMethods(['getId', 'getName', 'getEmail', 'getEndpoint', 'getIdentityLinkUrl'])
             ->getMock();
         $integration->method('getId')->willReturn(5);
         $integration->method('getName')->willReturn($name);

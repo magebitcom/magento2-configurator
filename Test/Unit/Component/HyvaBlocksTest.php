@@ -50,9 +50,7 @@ class HyvaBlocksTest extends TestCase
         $this->resourceConnection = $this->createMock(ResourceConnection::class);
         // persist() writes timestamps via new \Zend_Db_Expr('NOW()'), so no date
         // helper method needs stubbing on the adapter.
-        $this->connection = $this->getMockBuilder(AdapterInterface::class)
-            ->disableOriginalConstructor()
-            ->getMockForAbstractClass();
+        $this->connection = $this->createMock(AdapterInterface::class);
         $this->directoryList = $this->createMock(DirectoryList::class);
         $this->moduleManager = $this->createMock(ModuleManager::class);
         $this->log = $this->createMock(LoggerInterface::class);

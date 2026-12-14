@@ -25,6 +25,8 @@ use Magento\Authorization\Model\Rules;
 use Magento\Authorization\Model\RulesFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Magebit\Configurator\Test\Unit\Double\RulesStub;
+use Magebit\Configurator\Test\Unit\Double\RoleStub;
 
 class AdminRolesTest extends TestCase
 {
@@ -327,38 +329,26 @@ class AdminRolesTest extends TestCase
     }
 
     /**
-     * Build a Role mock. AbstractModel data getters/setters such as getRoleName,
-     * setRoleName, setParentId, setRoleType, setUserType and setSortOrder are magic
-     * (@method) methods, so they must be declared via addMethods(); declared methods
-     * such as getId and getCollection go through onlyMethods().
+     * Build a Role mock. RoleStub declares the magic data accessors (getRoleName,
+     * setRoleName, setParentId, setRoleType, setUserType, setSortOrder) as real
+     * methods, so every method can be mocked through onlyMethods().
      *
      * @param string[] $methods
      */
     private function roleMock(array $methods): Role&MockObject
     {
-        $magic = ['getRoleName', 'setRoleName', 'setParentId', 'setRoleType', 'setUserType', 'setSortOrder'];
-
-        $addMethods = array_values(array_intersect($methods, $magic));
-        $onlyMethods = array_values(array_diff($methods, $magic));
-
-        $builder = $this->getMockBuilder(Role::class)->disableOriginalConstructor();
-        if ($onlyMethods !== []) {
-            $builder->onlyMethods($onlyMethods);
-        }
-        if ($addMethods !== []) {
-            $builder->addMethods($addMethods);
-        }
-
-        return $builder->getMock();
+        return $this->getMockBuilder(RoleStub::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods($methods)
+            ->getMock();
     }
 
     private function givenRules(): Rules&MockObject
     {
         // setRoleId/setResources are magic (@method) setters; saveRel is declared.
-        $rules = $this->getMockBuilder(Rules::class)
+        $rules = $this->getMockBuilder(RulesStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['saveRel'])
-            ->addMethods(['setRoleId', 'setResources'])
+            ->onlyMethods(['saveRel', 'setRoleId', 'setResources'])
             ->getMock();
         $rules->method('setRoleId')->willReturnSelf();
         $rules->method('setResources')->willReturnSelf();
@@ -376,9 +366,9 @@ class AdminRolesTest extends TestCase
     {
         $rows = [];
         foreach ($resources as $resourceId) {
-            $rule = $this->getMockBuilder(Rules::class)
+            $rule = $this->getMockBuilder(RulesStub::class)
                 ->disableOriginalConstructor()
-                ->addMethods(['getResourceId'])
+                ->onlyMethods(['getResourceId'])
                 ->getMock();
             $rule->method('getResourceId')->willReturn($resourceId);
             $rows[] = $rule;

@@ -114,6 +114,9 @@ class ExporterTest extends TestCase
         $this->assertStringContainsString('Not writing footer.html: PHP tag', $result['errors'][0]);
     }
 
+    /**
+     * @dataProvider exportModes
+     */
     #[\PHPUnit\Framework\Attributes\DataProvider('exportModes')]
     public function testLeavesTargetFileUntouchedWhenComponentReportsErrors(bool $full): void
     {

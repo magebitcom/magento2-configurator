@@ -27,6 +27,8 @@ use Magento\User\Model\User;
 use Magento\User\Model\UserFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Magebit\Configurator\Test\Unit\Double\RoleStub;
+use Magebit\Configurator\Test\Unit\Double\UserStub;
 
 class AdminUsersTest extends TestCase
 {
@@ -467,15 +469,16 @@ class AdminUsersTest extends TestCase
 
     /**
      * Build a User mock. setRoleId/getRoleId are Magento magic (getData-backed)
-     * methods not declared on the class, so they must be registered via
-     * addMethods(); the rest are real declared methods on Magento\User\Model\User.
+     * methods, declared on UserStub; the rest are real declared methods on
+     * Magento\User\Model\User.
      */
     private function userMock(): User&MockObject
     {
-        return $this->getMockBuilder(User::class)
+        return $this->getMockBuilder(UserStub::class)
             ->disableOriginalConstructor()
-            ->addMethods(['getRoleId', 'setRoleId'])
             ->onlyMethods([
+                'getRoleId',
+                'setRoleId',
                 'getCollection',
                 'load',
                 'getId',
@@ -499,14 +502,13 @@ class AdminUsersTest extends TestCase
 
     /**
      * Build a Role mock. getRoleName is a Magento magic getter not declared on
-     * Magento\Authorization\Model\Role, so it must be registered via addMethods().
+     * Magento\Authorization\Model\Role, declared on RoleStub.
      */
     private function roleMock(): Role&MockObject
     {
-        return $this->getMockBuilder(Role::class)
+        return $this->getMockBuilder(RoleStub::class)
             ->disableOriginalConstructor()
-            ->addMethods(['getRoleName'])
-            ->onlyMethods(['getCollection', 'load', 'getId'])
+            ->onlyMethods(['getRoleName', 'getCollection', 'load', 'getId'])
             ->getMock();
     }
 }

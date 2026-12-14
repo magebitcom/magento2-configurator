@@ -36,6 +36,7 @@ use Magento\Widget\Model\Widget\Instance;
 use Magento\Widget\Model\Widget\InstanceFactory as WidgetInstanceFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Magebit\Configurator\Test\Unit\Double\InstanceStub;
 
 class WidgetsTest extends TestCase
 {
@@ -605,15 +606,14 @@ class WidgetsTest extends TestCase
 
     /**
      * Mock a widget Instance. Its accessors (getInstanceType/getTitle/getThemeId)
-     * are magic __call methods on the underlying model, so they are registered via
-     * addMethods(); getData/setData/getId/load are real and stay onlyMethods().
+     * are magic __call methods on the underlying model, declared on InstanceStub so
+     * they can be mocked through onlyMethods() next to getData/setData/getId.
      */
     private function instanceMock(): Instance&MockObject
     {
-        return $this->getMockBuilder(Instance::class)
+        return $this->getMockBuilder(InstanceStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getId', 'getData', 'setData'])
-            ->addMethods(['getInstanceType', 'getTitle', 'getThemeId'])
+            ->onlyMethods(['getId', 'getData', 'setData', 'getInstanceType', 'getTitle', 'getThemeId'])
             ->getMock();
     }
 }

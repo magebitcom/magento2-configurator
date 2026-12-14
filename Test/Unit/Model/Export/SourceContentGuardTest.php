@@ -34,6 +34,9 @@ class SourceContentGuardTest extends TestCase
         rmdir($this->sandbox);
     }
 
+    /**
+     * @dataProvider relativePaths
+     */
     #[DataProvider('relativePaths')]
     public function testRelativePathContainment(string $path, bool $contained): void
     {
@@ -56,6 +59,9 @@ class SourceContentGuardTest extends TestCase
         ];
     }
 
+    /**
+     * @dataProvider phpContent
+     */
     #[DataProvider('phpContent')]
     public function testDetectsPhpOpenTags(string $content, bool $hasPhp): void
     {

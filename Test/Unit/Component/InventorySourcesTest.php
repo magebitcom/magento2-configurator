@@ -36,6 +36,8 @@ use Magento\InventorySalesApi\Api\Data\SalesChannelInterface;
 use Magento\InventorySalesApi\Api\Data\SalesChannelInterfaceFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Magebit\Configurator\Test\Unit\Double\SourceWithData;
+use Magebit\Configurator\Test\Unit\Double\StockWithData;
 
 class InventorySourcesTest extends TestCase
 {
@@ -372,10 +374,7 @@ class InventorySourcesTest extends TestCase
      */
     private function createSourceMock(): SourceInterface&MockObject
     {
-        return $this->getMockBuilder(SourceInterface::class)
-            ->disableOriginalConstructor()
-            ->addMethods(['getData', 'setData'])
-            ->getMockForAbstractClass();
+        return $this->createMock(SourceWithData::class);
     }
 
     /**
@@ -383,10 +382,7 @@ class InventorySourcesTest extends TestCase
      */
     private function createStockMock(): StockInterface&MockObject
     {
-        return $this->getMockBuilder(StockInterface::class)
-            ->disableOriginalConstructor()
-            ->addMethods(['getData', 'setData'])
-            ->getMockForAbstractClass();
+        return $this->createMock(StockWithData::class);
     }
 
     private function givenNoExistingStock(): void

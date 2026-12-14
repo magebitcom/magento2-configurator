@@ -26,6 +26,7 @@ use Magento\Store\Model\Website;
 use Magento\Store\Model\WebsiteFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Magebit\Configurator\Test\Unit\Double\RegionStub;
 
 class ShippingTableRatesTest extends TestCase
 {
@@ -358,12 +359,11 @@ class ShippingTableRatesTest extends TestCase
 
     private function givenRegionCode(int $regionId, string $code): void
     {
-        // getCode() on Region is a magic data-model getter, so it must be
-        // declared via addMethods(); load()/getId() are real declared methods.
-        $region = $this->getMockBuilder(Region::class)
+        // getCode() on Region is a magic data-model getter, declared on RegionStub;
+        // load()/getId() are real declared methods.
+        $region = $this->getMockBuilder(RegionStub::class)
             ->disableOriginalConstructor()
-            ->addMethods(['getCode'])
-            ->onlyMethods(['getId', 'load'])
+            ->onlyMethods(['getCode', 'getId', 'load'])
             ->getMock();
         $region->method('getId')->willReturn($regionId);
         $region->method('getCode')->willReturn($code);

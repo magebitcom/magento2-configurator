@@ -31,6 +31,7 @@ use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Api\StoreRepositoryInterface;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Magebit\Configurator\Test\Unit\Double\RatingStub;
 
 class ReviewRatingTest extends TestCase
 {
@@ -86,10 +87,18 @@ class ReviewRatingTest extends TestCase
 
     public function testCreatesRatingWhenItDoesNotExist(): void
     {
-        $rating = $this->getMockBuilder(Rating::class)
+        $rating = $this->getMockBuilder(RatingStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['load', 'getOptions', 'getId', 'setData', 'setEntityId'])
-            ->addMethods(['setRatingCode', 'setStores', 'getRatingCode'])
+            ->onlyMethods([
+                'load',
+                'getOptions',
+                'getId',
+                'setData',
+                'setEntityId',
+                'setRatingCode',
+                'setStores',
+                'getRatingCode',
+            ])
             ->getMock();
         $rating->method('load')->willReturnSelf();
         $rating->expects($this->once())->method('setRatingCode')->with('Quality');
@@ -252,10 +261,9 @@ class ReviewRatingTest extends TestCase
 
     public function testFullExportDumpsEveryProductRating(): void
     {
-        $rating = $this->getMockBuilder(Rating::class)
+        $rating = $this->getMockBuilder(RatingStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getId', 'getData'])
-            ->addMethods(['getRatingCode'])
+            ->onlyMethods(['getId', 'getData', 'getRatingCode'])
             ->getMock();
         $rating->method('getRatingCode')->willReturn('Quality');
         $rating->method('getId')->willReturn(7);
@@ -348,10 +356,18 @@ class ReviewRatingTest extends TestCase
      */
     private function givenLoadedRating(int $id): Rating&MockObject
     {
-        $rating = $this->getMockBuilder(Rating::class)
+        $rating = $this->getMockBuilder(RatingStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['load', 'getOptions', 'getId', 'setData', 'setEntityId'])
-            ->addMethods(['setRatingCode', 'setStores', 'getRatingCode'])
+            ->onlyMethods([
+                'load',
+                'getOptions',
+                'getId',
+                'setData',
+                'setEntityId',
+                'setRatingCode',
+                'setStores',
+                'getRatingCode',
+            ])
             ->getMock();
         $rating->method('load')->willReturnSelf();
         if ($id > 0) {

@@ -28,6 +28,7 @@ use Magento\Store\Model\Store;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Filesystem\Filesystem;
+use Magebit\Configurator\Test\Unit\Double\BlockStub;
 
 // The component references the global BP base-dir constant when writing `source:`
 // content files; define a stub so path resolution does not fatal under unit tests.
@@ -262,10 +263,9 @@ class BlocksTest extends TestCase
 
     public function testExportAllWritesContentToSourceFile(): void
     {
-        $block = $this->getMockBuilder(Block::class)
+        $block = $this->getMockBuilder(BlockStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getIdentifier', 'getTitle', 'getContent'])
-            ->addMethods(['getIsActive', 'getStoreId'])
+            ->onlyMethods(['getIdentifier', 'getTitle', 'getContent', 'getIsActive', 'getStoreId'])
             ->getMock();
         $block->method('getIdentifier')->willReturn('footer-links');
         $block->method('getTitle')->willReturn('Footer Links');
@@ -439,10 +439,9 @@ class BlocksTest extends TestCase
     {
         // Refresh mode reads only the tracked identifier, re-pulling DB fields and
         // preserving structural keys (e.g. version) on the entry.
-        $existing = $this->getMockBuilder(Block::class)
+        $existing = $this->getMockBuilder(BlockStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getTitle', 'getContent'])
-            ->addMethods(['getIsActive', 'getStoreId'])
+            ->onlyMethods(['getTitle', 'getContent', 'getIsActive', 'getStoreId'])
             ->getMock();
         $existing->method('getTitle')->willReturn('Refreshed Title');
         $existing->method('getContent')->willReturn('Refreshed content');
@@ -472,10 +471,9 @@ class BlocksTest extends TestCase
         // A tracked entry using a `source` template gets the DB content written
         // to that file (not inlined) and the entry keeps the `source` key without
         // a `content` key.
-        $existing = $this->getMockBuilder(Block::class)
+        $existing = $this->getMockBuilder(BlockStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getTitle', 'getContent'])
-            ->addMethods(['getIsActive', 'getStoreId'])
+            ->onlyMethods(['getTitle', 'getContent', 'getIsActive', 'getStoreId'])
             ->getMock();
         $existing->method('getTitle')->willReturn('Tpl Title');
         $existing->method('getContent')->willReturn('templated content');
@@ -595,10 +593,9 @@ class BlocksTest extends TestCase
      */
     private function givenBlockMock(array $data = []): Block&MockObject
     {
-        $block = $this->getMockBuilder(Block::class)
+        $block = $this->getMockBuilder(BlockStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getData', 'getId', 'setData', 'setIdentifier', 'unsetData'])
-            ->addMethods(['setStoreId', 'setStores'])
+            ->onlyMethods(['getData', 'getId', 'setData', 'setIdentifier', 'unsetData', 'setStoreId', 'setStores'])
             ->getMock();
         $block->method('getData')->willReturnCallback(
             static fn (string $key = '') => $data[$key] ?? null
@@ -621,10 +618,9 @@ class BlocksTest extends TestCase
      */
     private function givenExportBlock(string $identifier, string $content): Block&MockObject
     {
-        $block = $this->getMockBuilder(Block::class)
+        $block = $this->getMockBuilder(BlockStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getIdentifier', 'getTitle', 'getContent'])
-            ->addMethods(['getIsActive', 'getStoreId'])
+            ->onlyMethods(['getIdentifier', 'getTitle', 'getContent', 'getIsActive', 'getStoreId'])
             ->getMock();
         $block->method('getIdentifier')->willReturn($identifier);
         $block->method('getTitle')->willReturn('Title');
@@ -637,10 +633,9 @@ class BlocksTest extends TestCase
 
     private function givenRefreshBlock(string $content): Block&MockObject
     {
-        $block = $this->getMockBuilder(Block::class)
+        $block = $this->getMockBuilder(BlockStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getTitle', 'getContent'])
-            ->addMethods(['getIsActive', 'getStoreId'])
+            ->onlyMethods(['getTitle', 'getContent', 'getIsActive', 'getStoreId'])
             ->getMock();
         $block->method('getTitle')->willReturn('From DB');
         $block->method('getContent')->willReturn($content);

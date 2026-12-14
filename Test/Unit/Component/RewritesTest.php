@@ -25,6 +25,7 @@ use Magento\UrlRewrite\Model\UrlRewriteFactory;
 use Magento\UrlRewrite\Model\UrlPersistInterface;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Magebit\Configurator\Test\Unit\Double\UrlRewriteStub;
 
 class RewritesTest extends TestCase
 {
@@ -397,19 +398,17 @@ class RewritesTest extends TestCase
     }
 
     /**
-     * Build a UrlRewrite mock. UrlRewrite exposes its request/target/store/etc
-     * accessors as Magento magic methods (data-model backed), so they are not
-     * declared on the class and must be wired via addMethods(); getCollection()
-     * and getId() are real declared methods on AbstractModel.
+     * Build a UrlRewrite mock. UrlRewriteStub declares the magic request/target/
+     * store/etc accessors as real methods, so they are mocked through onlyMethods()
+     * next to getCollection() and getId().
      *
      * @param string[] $magicMethods
      */
     private function makeUrlRewriteMock(array $magicMethods = []): UrlRewrite&MockObject
     {
-        return $this->getMockBuilder(UrlRewrite::class)
+        return $this->getMockBuilder(UrlRewriteStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getCollection', 'getId'])
-            ->addMethods($magicMethods)
+            ->onlyMethods(array_merge(['getCollection', 'getId'], $magicMethods))
             ->getMock();
     }
 

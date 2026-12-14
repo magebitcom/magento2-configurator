@@ -33,6 +33,7 @@ use Magento\Store\Model\App\Emulation;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Filesystem\Filesystem;
+use Magebit\Configurator\Test\Unit\Double\PageStub;
 
 // The component references the global BP base-dir constant (Magento bootstrap defines
 // it in a real app; define a stub here so source/path resolution does not fatal).
@@ -197,10 +198,9 @@ class PagesTest extends TestCase
         // produced a phantom "Save page" on every run.
         $this->givenPageLookup(55);
 
-        $page = $this->getMockBuilder(Page::class)
+        $page = $this->getMockBuilder(PageStub::class)
             ->disableOriginalConstructor()
-            ->addMethods(['setStores'])
-            ->onlyMethods(['getData', 'getId', 'setData', 'setIdentifier', 'unsetData', 'hasDataChanges'])
+            ->onlyMethods(['setStores', 'getData', 'getId', 'setData', 'setIdentifier', 'unsetData', 'hasDataChanges'])
             ->getMock();
         $data = ['title' => 'Same', 'page_layout' => 'empty', 'is_active' => '1', 'store_id' => ['0']];
         $page->method('getData')->willReturnCallback(static fn (string $key = '') => $data[$key] ?? null);
@@ -597,12 +597,11 @@ class PagesTest extends TestCase
      */
     private function givenPageMock(array $data, bool $hasChanges): Page&MockObject
     {
-        // setStores() is a Magento magic data-setter (not declared on Page), so it must
-        // be registered via addMethods(); the rest are real declared methods.
-        $page = $this->getMockBuilder(Page::class)
+        // setStores() is a Magento magic data-setter (not declared on Page), declared
+        // on PageStub; the rest are real declared methods.
+        $page = $this->getMockBuilder(PageStub::class)
             ->disableOriginalConstructor()
-            ->addMethods(['setStores'])
-            ->onlyMethods(['getData', 'getId', 'setData', 'setIdentifier', 'unsetData', 'hasDataChanges'])
+            ->onlyMethods(['setStores', 'getData', 'getId', 'setData', 'setIdentifier', 'unsetData', 'hasDataChanges'])
             ->getMock();
         $page->method('getData')->willReturnCallback(
             static fn (string $key = '') => $data[$key] ?? null

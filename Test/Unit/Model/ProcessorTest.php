@@ -365,6 +365,9 @@ class ProcessorTest extends TestCase
         $this->processor->runComponent('config', ['sources' => ['http://example.test/config.yaml']]);
     }
 
+    /**
+     * @dataProvider nonHttpsRemoteSources
+     */
     #[\PHPUnit\Framework\Attributes\DataProvider('nonHttpsRemoteSources')]
     public function testRunComponentRejectsRemoteSourceWithoutHttps(string $source): void
     {
