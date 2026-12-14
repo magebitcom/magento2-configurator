@@ -27,6 +27,10 @@ use Magento\Framework\DataObject;
 use Magento\Framework\Encryption\EncryptorInterface;
 use Magento\Store\Model\StoreFactory;
 use Magento\Store\Model\WebsiteFactory;
+use Magento\Store\Model\ResourceModel\Store as StoreResource;
+use Magento\Store\Model\ResourceModel\Website as WebsiteResource;
+use Magento\Store\Model\Store;
+use Magento\Store\Model\Website;
 use Magento\Theme\Model\ResourceModel\Theme\CollectionFactory as ThemeCollectionFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -43,6 +47,8 @@ class ConfigTest extends TestCase
     private LoggerInterface&MockObject $log;
     private ConfigCollectionFactory&MockObject $configValueFactory;
     private VersionManagementInterface&MockObject $versionManagement;
+    private WebsiteResource&MockObject $websiteResource;
+    private StoreResource&MockObject $storeResource;
     private Config $component;
 
     protected function setUp(): void
@@ -64,6 +70,8 @@ class ConfigTest extends TestCase
             ->onlyMethods(['create'])
             ->getMock();
         $this->log = $this->createMock(LoggerInterface::class);
+        $this->websiteResource = $this->createMock(WebsiteResource::class);
+        $this->storeResource = $this->createMock(StoreResource::class);
         $this->configValueFactory = $this->getMockBuilder(ConfigCollectionFactory::class)
             ->disableOriginalConstructor()
             ->onlyMethods(['create'])
@@ -87,7 +95,9 @@ class ConfigTest extends TestCase
             $this->storeFactory,
             $this->log,
             $gate,
-            $this->configValueFactory
+            $this->configValueFactory,
+            $this->websiteResource,
+            $this->storeResource
         );
     }
 
@@ -108,6 +118,44 @@ class ConfigTest extends TestCase
 
         $this->assertTrue($result->isSuccessful());
         $this->assertSame(1, $result->getCreated());
+    }
+
+    public function testWebsiteScopeLoadsTheWebsiteThroughItsResourceModel(): void
+    {
+        $this->givenLookupCollection(false);
+        $website = $this->createMock(Website::class);
+        $website->method('getId')->willReturn(1);
+        $this->websiteFactory->method('create')->willReturn($website);
+        $this->websiteResource->expects($this->once())->method('load')->with($website, 'base', 'code');
+
+        $this->configResource->expects($this->once())
+            ->method('saveConfig')
+            ->with('general/store/name', 'Acme', 'websites', 1);
+
+        $result = $this->execute([
+            'websites' => ['base' => [['path' => 'general/store/name', 'value' => 'Acme']]],
+        ]);
+
+        $this->assertTrue($result->isSuccessful());
+    }
+
+    public function testStoreScopeLoadsTheStoreThroughItsResourceModel(): void
+    {
+        $this->givenLookupCollection(false);
+        $store = $this->createMock(Store::class);
+        $store->method('getId')->willReturn(5);
+        $this->storeFactory->method('create')->willReturn($store);
+        $this->storeResource->expects($this->once())->method('load')->with($store, 'en', 'code');
+
+        $this->configResource->expects($this->once())
+            ->method('saveConfig')
+            ->with('general/store/name', 'Acme', 'stores', 5);
+
+        $result = $this->execute([
+            'stores' => ['en' => [['path' => 'general/store/name', 'value' => 'Acme']]],
+        ]);
+
+        $this->assertTrue($result->isSuccessful());
     }
 
     public function testCreateModeProtectsExistingDifferingValue(): void
@@ -348,11 +396,11 @@ class ConfigTest extends TestCase
         ];
 
         // exportAll iterates the collection (no path filter applied here).
-        $store = $this->createMock(\Magento\Store\Model\Store::class);
+        $store = $this->createMock(Store::class);
         $store->method('getId')->willReturn(5);
         $store->method('getCode')->willReturn('en');
-        $store->method('load')->with(5)->willReturnSelf();
         $this->storeFactory->method('create')->willReturn($store);
+        $this->storeResource->expects($this->once())->method('load')->with($store, 5);
 
         $this->configValueFactory->method('create')->willReturn($this->givenIterableCollection($rows));
 
@@ -499,7 +547,9 @@ class ConfigTest extends TestCase
             $this->storeFactory,
             $this->log,
             $gate,
-            $this->configValueFactory
+            $this->configValueFactory,
+            $this->websiteResource,
+            $this->storeResource
         );
     }
 }

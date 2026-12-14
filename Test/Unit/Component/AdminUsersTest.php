@@ -19,10 +19,13 @@ use Magebit\Configurator\Model\ComponentResult;
 use Magebit\Configurator\Model\Export\ExportContext;
 use Magebit\Configurator\Model\Reconciliation\ReconciliationGate;
 use Magento\Authorization\Model\Role;
+use Magento\Authorization\Model\ResourceModel\Role as RoleResource;
 use Magento\Authorization\Model\ResourceModel\Role\Collection as RoleCollection;
+use Magento\Authorization\Model\ResourceModel\Role\CollectionFactory as RoleCollectionFactory;
 use Magento\Authorization\Model\RoleFactory;
 use Magento\User\Model\ResourceModel\User as UserResource;
 use Magento\User\Model\ResourceModel\User\Collection as UserCollection;
+use Magento\User\Model\ResourceModel\User\CollectionFactory as UserCollectionFactory;
 use Magento\User\Model\User;
 use Magento\User\Model\UserFactory;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -36,6 +39,9 @@ class AdminUsersTest extends TestCase
     private UserResource&MockObject $userResource;
     private RoleFactory&MockObject $roleFactory;
     private LoggerInterface&MockObject $log;
+    private UserCollectionFactory&MockObject $userCollectionFactory;
+    private RoleCollectionFactory&MockObject $roleCollectionFactory;
+    private RoleResource&MockObject $roleResource;
     private AdminUsers $component;
 
     protected function setUp(): void
@@ -50,6 +56,15 @@ class AdminUsersTest extends TestCase
             ->onlyMethods(['create'])
             ->getMock();
         $this->log = $this->createMock(LoggerInterface::class);
+        $this->userCollectionFactory = $this->getMockBuilder(UserCollectionFactory::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['create'])
+            ->getMock();
+        $this->roleCollectionFactory = $this->getMockBuilder(RoleCollectionFactory::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['create'])
+            ->getMock();
+        $this->roleResource = $this->createMock(RoleResource::class);
 
         $versionManagement = $this->createMock(VersionManagementInterface::class);
         $versionManagement->method('isNewVersion')->willReturn(false);
@@ -60,7 +75,10 @@ class AdminUsersTest extends TestCase
             $this->userResource,
             $this->roleFactory,
             $this->log,
-            $gate
+            $gate,
+            $this->userCollectionFactory,
+            $this->roleCollectionFactory,
+            $this->roleResource
         );
     }
 
@@ -105,20 +123,15 @@ class AdminUsersTest extends TestCase
     {
         $this->givenRoleExists('Administrators', 1);
 
-        // Probe user reports an existing record; component reloads it for update.
-        $probe = $this->userMock();
-        $existing = $this->userMock();
-        $this->givenUserLookup($probe, exists: true, existing: $existing);
+        // The email lookup finds user 7; the component loads it through the resource model.
+        $this->givenUserLookup(exists: true, existing: $this->userMock());
 
         $loaded = $this->userMock();
-        $loaded->method('load')->willReturnSelf();
         $this->makeFluentUser($loaded);
         $loaded->expects($this->never())->method('setPassword');
         $loaded->method('validate')->willReturn(true);
-
-        // First create() yields the probe; second create()->load() yields the loaded user.
-        $this->userFactory->method('create')
-            ->willReturnOnConsecutiveCalls($probe, $loaded);
+        $this->userFactory->expects($this->once())->method('create')->willReturn($loaded);
+        $this->userResource->expects($this->once())->method('load')->with($loaded, 7);
 
         $this->userResource->expects($this->once())->method('save')->with($loaded);
 
@@ -276,18 +289,14 @@ class AdminUsersTest extends TestCase
 
         $collection = $this->createMock(UserCollection::class);
         $collection->method('getIterator')->willReturn(new \ArrayIterator([$user]));
+        $this->userCollectionFactory->expects($this->once())->method('create')->willReturn($collection);
 
-        $collectionUser = $this->userMock();
-        $collectionUser->method('getCollection')->willReturn($collection);
-
-        // create() is called for the collection iteration and for each role resolve.
+        // Each user's role is loaded through the role resource model.
         $role = $this->roleMock();
-        $role->method('load')->willReturnSelf();
         $role->method('getId')->willReturn(1);
         $role->method('getRoleName')->willReturn('Administrators');
-
-        $this->userFactory->method('create')->willReturn($collectionUser);
         $this->roleFactory->method('create')->willReturn($role);
+        $this->roleResource->expects($this->once())->method('load')->with($role, 1);
 
         $out = $this->component->export(new ExportContext([], true));
 
@@ -316,13 +325,9 @@ class AdminUsersTest extends TestCase
         $collection = $this->createMock(UserCollection::class);
         $collection->method('addFieldToFilter')->willReturnSelf();
         $collection->method('getFirstItem')->willReturn($dbUser);
-
-        $collectionUser = $this->userMock();
-        $collectionUser->method('getCollection')->willReturn($collection);
-        $this->userFactory->method('create')->willReturn($collectionUser);
+        $this->userCollectionFactory->method('create')->willReturn($collection);
 
         $role = $this->roleMock();
-        $role->method('load')->willReturnSelf();
         $role->method('getId')->willReturn(1);
         $role->method('getRoleName')->willReturn('Administrators');
         $this->roleFactory->method('create')->willReturn($role);
@@ -346,6 +351,7 @@ class AdminUsersTest extends TestCase
     {
         // No adminusers node -> returned verbatim, no DB calls.
         $this->userFactory->expects($this->never())->method('create');
+        $this->userCollectionFactory->expects($this->never())->method('create');
 
         $existing = ['something_else' => ['foo' => 'bar']];
         $out = $this->component->export(new ExportContext($existing, false));
@@ -394,11 +400,7 @@ class AdminUsersTest extends TestCase
         $collection = $this->createMock(RoleCollection::class);
         $collection->method('addFieldToFilter')->willReturnSelf();
         $collection->method('getFirstItem')->willReturn($role);
-
-        $roleModel = $this->roleMock();
-        $roleModel->method('getCollection')->willReturn($collection);
-
-        $this->roleFactory->method('create')->willReturn($roleModel);
+        $this->roleCollectionFactory->method('create')->willReturn($collection);
     }
 
     private function givenRoleMissing(string $name): void
@@ -409,46 +411,36 @@ class AdminUsersTest extends TestCase
         $collection = $this->createMock(RoleCollection::class);
         $collection->method('addFieldToFilter')->willReturnSelf();
         $collection->method('getFirstItem')->willReturn($role);
-
-        $roleModel = $this->roleMock();
-        $roleModel->method('getCollection')->willReturn($collection);
-
-        $this->roleFactory->method('create')->willReturn($roleModel);
+        $this->roleCollectionFactory->method('create')->willReturn($collection);
     }
 
     /**
-     * Wire the userFactory so its single create() yields a user whose collection
-     * lookup reports existence (or not), and return that user for assertions. The
-     * returned user is the one the component creates/saves in create mode.
+     * Wire the email lookup to report existence (or not) and the userFactory to
+     * yield one user, returned for assertions. In create mode it is the user the
+     * component builds and saves; when it exists it is also the lookup's hit.
      */
     private function givenNewUser(bool $exists): User&MockObject
     {
         $user = $this->userMock();
         $this->makeFluentUser($user);
-        $this->givenUserLookupOnUser($user, $exists, $user);
+        $this->givenUserLookup($exists, $user);
         $this->userFactory->method('create')->willReturn($user);
 
         return $user;
     }
 
     /**
-     * Configure $probe so getCollection()->addFieldToFilter()->getFirstItem()
-     * returns a record whose getId() reflects existence.
+     * Wire the user collection so addFieldToFilter()->getFirstItem() returns a
+     * record whose getId() reflects existence.
      */
-    private function givenUserLookup(User&MockObject $probe, bool $exists, User&MockObject $existing): void
-    {
-        $this->givenUserLookupOnUser($probe, $exists, $existing);
-    }
-
-    private function givenUserLookupOnUser(User&MockObject $probe, bool $exists, User&MockObject $existing): void
+    private function givenUserLookup(bool $exists, User&MockObject $existing): void
     {
         $existing->method('getId')->willReturn($exists ? 7 : null);
 
         $collection = $this->createMock(UserCollection::class);
         $collection->method('addFieldToFilter')->willReturnSelf();
         $collection->method('getFirstItem')->willReturn($existing);
-
-        $probe->method('getCollection')->willReturn($collection);
+        $this->userCollectionFactory->method('create')->willReturn($collection);
     }
 
     /**
@@ -479,8 +471,6 @@ class AdminUsersTest extends TestCase
             ->onlyMethods([
                 'getRoleId',
                 'setRoleId',
-                'getCollection',
-                'load',
                 'getId',
                 'getRole',
                 'getUserName',
@@ -508,7 +498,7 @@ class AdminUsersTest extends TestCase
     {
         return $this->getMockBuilder(RoleStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getRoleName', 'getCollection', 'load', 'getId'])
+            ->onlyMethods(['getRoleName', 'getId'])
             ->getMock();
     }
 }
