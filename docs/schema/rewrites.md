@@ -27,13 +27,18 @@ data row. The column **order is free**, but the column names below are matched e
 
 ## Behaviour
 
-- **Create or update (upsert), keyed on `requestPath` + `storeId`.** If a rewrite with the
-  same request path and store id already exists, the existing record is loaded and
-  re-saved (counted as *updated*, "already exists, rewrite updated"); otherwise a new one is
-  created (counted as *created*).
+- **Create or update (upsert), keyed on `requestPath` + `storeId`.** If no rewrite with the
+  same request path and store id exists, a new one is created (counted as *created*). In
+  `maintain` mode an existing rewrite is re-saved (counted as *updated*, "already exists,
+  rewrite updated") only when its target path, redirect type or description differ from the
+  CSV, or when it has no entity type. A rewrite that already matches is skipped
+  ("is unchanged, skipped"); a declared `version` higher than the stored one is still recorded.
+- **Entity type.** Created rewrites, and existing ones saved without an entity type, get the
+  entity type `custom`. A rewrite that already has a type (for example `product`) keeps it.
 - **Versioning.** An existing rewrite that would otherwise be protected in `create` mode is
   updated when its `version` column is higher than the last applied value; the new version is
-  recorded after a successful save. Without a `version` column, existing rewrites are left
+  recorded after a successful save. When the rewrite already matches the CSV it is not saved,
+  and only the higher version is recorded. Without a `version` column, existing rewrites are left
   untouched in `create` mode.
 - **Dry-run.** Logs `[dry-run] Would create/update URL Rewrite: "<description>"` and records
   the create/update without saving.
