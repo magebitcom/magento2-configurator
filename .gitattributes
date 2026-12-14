@@ -1,0 +1,6 @@
+/.github            export-ignore
+/.gitattributes     export-ignore
+/phpstan.neon       export-ignore
+/phpcs.xml.dist     export-ignore
+/phpunit.xml.dist   export-ignore
+/.mage-env.json     export-ignore
