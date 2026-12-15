@@ -18,8 +18,8 @@ modernised, self-owned fork under the `Magebit\Configurator` namespace
 ## Requirements
 
 <!-- requirements:start -->
-- **Magento Open Source / Adobe Commerce 2.4.7 – 2.4.9** (all currently non-EOL)
-- **PHP 8.1 – 8.5** (the union supported across those Magento versions)
+- **Magento Open Source / Adobe Commerce 2.4.6 – 2.4.9** (see [Compatibility](#compatibility))
+- **PHP 8.2 – 8.5**
   <!-- requirements:end -->
 - Magento's bundled ImportExport modules (`Magento_ImportExport`,
   `Magento_CatalogImportExport`, `Magento_CustomerImportExport`,
@@ -33,8 +33,14 @@ and updates this table after every merge into `magebit`.
 "Unknown" means the last run did not finish for that line, so it tested nothing.
 
 <!-- compatibility:start -->
+
 | Magento | Patch tested | PHP | Compatible |
 | --- | --- | --- | --- |
+| 2.4.6 | 2.4.6-p15 | 8.2 | Yes |
+| 2.4.7 | 2.4.7-p10 | 8.3 | Yes |
+| 2.4.8 | 2.4.8-p5 | 8.4 | Yes |
+| 2.4.9 | 2.4.9 | 8.5 | Yes |
+
 <!-- compatibility:end -->
 
 ## What's new in v2
