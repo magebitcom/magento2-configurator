@@ -14,7 +14,7 @@ Read the two behaviour sections below carefully; the rest is mechanical.
 |---|---|---|
 | Composer package | `ctidigital/magento2-configurator` | `magebit/module-magento2-configurator` |
 | Module | `CtiDigital_Configurator` | `Magebit_Configurator` |
-| PHP / Magento | PHP 7.x / older 2.x | **PHP 8.1–8.5 / Magento 2.4.7–2.4.9** |
+| PHP / Magento | PHP 7.x / older 2.x | see [Compatibility](../README.md#compatibility) |
 | Component contract | `execute($data, $mode): void` | `execute(ComponentContext): ComponentResult` |
 | Modes | a few components honored create/maintain | **all** components honor create/maintain |
 | Exit code | always `0` | **non-zero on error** (CI-friendly) |

@@ -37,6 +37,21 @@ jobs:
       - name: Lint PHP files
         run: find . -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 -P4 php -l
 
+  compatibility-check:
+    name: Compatibility minimums
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout module
+        uses: actions/checkout@v4
+
+      - name: Test the compatibility script
+        run: python3 -m unittest discover -s .github/scripts
+
+      # The lowest Magento line and PHP version of the matrix below must be the
+      # minimums in composer.json, with no upper limit.
+      - name: Check composer.json minimums
+        run: python3 .github/scripts/compatibility.py check
+
   magento:
     name: Magento ${{ matrix.magento }} / PHP ${{ matrix.php }}
     needs: [basic]
@@ -109,3 +124,74 @@ jobs:
           vendor/bin/phpstan analyse
           -c "${{ steps.magento.outputs.module-path }}/phpstan.neon"
           --no-progress --memory-limit=4G
+
+      # The readme job turns these results into the README compatibility table.
+      - name: Record result
+        if: always() && github.event_name == 'push'
+        env:
+          LINE: ${{ matrix.magento }}
+          PHP_VERSION: ${{ matrix.php }}
+          INSTALLED: ${{ steps.magento.outputs.magento-version }}
+          STATUS: ${{ job.status }}
+        run: |
+          mkdir -p compatibility-results
+          jq -n --arg line "$LINE" --arg php "$PHP_VERSION" --arg installed "$INSTALLED" --arg status "$STATUS" \
+            '{line: $line, php: $php, installed: $installed, status: $status}' \
+            > "compatibility-results/$LINE.json"
+
+      - name: Upload result
+        if: always() && github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: compatibility-${{ matrix.magento }}
+          path: compatibility-results/
+          overwrite: true
+          retention-days: 1
+
+  readme:
+    name: Update README compatibility table
+    needs: [magento]
+    # A failed basic job skips the matrix: then there is nothing to report.
+    if: ${{ !cancelled() && needs.magento.result != 'skipped' && github.event_name == 'push' && github.ref == 'refs/heads/magebit' }}
+    runs-on: ubuntu-latest
+    # The environment only serves magebit, so other branches cannot read the key.
+    environment: compatibility-table
+    steps:
+      # The deploy key is the only actor allowed to push to magebit without a
+      # pull request (repository ruleset).
+      - name: Checkout module
+        uses: actions/checkout@v4
+        with:
+          ssh-key: ${{ secrets.COMPATIBILITY_DEPLOY_KEY }}
+
+      - name: Download results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: compatibility-*
+          path: compatibility-results
+          merge-multiple: true
+
+      - name: Render README
+        run: python3 .github/scripts/compatibility.py render
+
+      # [skip ci]: a push made with a deploy key starts workflows, unlike one
+      # made with GITHUB_TOKEN.
+      - name: Commit and push
+        run: |
+          if git diff --quiet -- README.md; then
+            echo "README.md is up to date"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add README.md
+          git commit -m 'docs: Update compatibility table [skip ci]'
+          if ! output=$(git push origin HEAD:magebit 2>&1); then
+            echo "$output"
+            if grep -qE 'fetch first|non-fast-forward' <<< "$output"; then
+              echo "::notice::magebit moved during this run; the next merge updates the README"
+              exit 0
+            fi
+            exit 1
+          fi
+          echo "$output"
