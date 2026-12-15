@@ -155,6 +155,10 @@ jobs:
     # A failed basic job skips the matrix: then there is nothing to report.
     if: ${{ !cancelled() && needs.compatibility-check.result == 'success' && needs.magento.result != 'skipped' && github.event_name == 'push' && github.ref == 'refs/heads/magebit' }}
     runs-on: ubuntu-latest
+    # actions: write lets the last step delete the result artifacts.
+    permissions:
+      contents: read
+      actions: write
     # The environment only serves magebit, so other branches cannot read the key.
     environment: compatibility-table
     steps:
@@ -196,3 +200,17 @@ jobs:
             exit 1
           fi
           echo "$output"
+
+      # GitHub keeps artifacts for at least a day; the results are only needed above.
+      - name: Delete results
+        if: always()
+        # An explicit bash adds pipefail, so a failed listing fails the step.
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+            --jq '.artifacts[] | select(.name | startswith("compatibility-")) | .id' |
+            while read -r id; do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            done
