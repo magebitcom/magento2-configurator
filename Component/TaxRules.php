@@ -23,8 +23,12 @@ use Magebit\Configurator\Model\Reconciliation\ReconciliationRequest;
 use Magento\Tax\Model\Calculation\RuleFactory;
 use Magento\Tax\Model\Calculation\RateFactory;
 use Magento\Tax\Model\ClassModelFactory;
+use Magento\Tax\Model\ResourceModel\Calculation\Rate as RateResource;
+use Magento\Tax\Model\ResourceModel\Calculation\Rate\CollectionFactory as RateCollectionFactory;
 use Magento\Tax\Model\ResourceModel\Calculation\Rule as TaxRuleResource;
+use Magento\Tax\Model\ResourceModel\Calculation\Rule\CollectionFactory as RuleCollectionFactory;
 use Magento\Tax\Model\ResourceModel\TaxClass as TaxClassResource;
+use Magento\Tax\Model\ResourceModel\TaxClass\CollectionFactory as TaxClassCollectionFactory;
 
 /**
  * @SuppressWarnings(PHPMD.ShortVariable)
@@ -70,7 +74,11 @@ class TaxRules implements ComponentInterface, ExportableComponentInterface
         private readonly TaxRuleResource $taxRuleResource,
         private readonly TaxClassResource $taxClassResource,
         private readonly LoggerInterface $log,
-        private readonly ReconciliationGate $gate
+        private readonly ReconciliationGate $gate,
+        private readonly RateCollectionFactory $rateCollectionFactory,
+        private readonly TaxClassCollectionFactory $taxClassCollectionFactory,
+        private readonly RuleCollectionFactory $ruleCollectionFactory,
+        private readonly RateResource $rateResource
     ) {
     }
 
@@ -192,8 +200,9 @@ class TaxRules implements ComponentInterface, ExportableComponentInterface
         $rateNamesArray = explode(',', $rateNames);
 
         foreach ($rateNamesArray as $name) {
-            $rateFactory = $this->rateFactory->create()->getCollection();
-            $rate = $rateFactory->addFieldToFilter('code', $name)->load()->getFirstItem();
+            $rate = $this->rateCollectionFactory->create()
+                ->addFieldToFilter('code', $name)
+                ->getFirstItem();
             $rateIds[] = $rate->getId();
         }
 
@@ -211,11 +220,10 @@ class TaxRules implements ComponentInterface, ExportableComponentInterface
     {
         $taxClassIds = [];
         $taxClassNamesArray = explode(',', $names);
-        $classModel = $this->classModelFactory->create();
-        $classCollection = $classModel->getCollection();
-
         foreach ($taxClassNamesArray as $name) {
-            $class = $classCollection->addFieldToFilter('class_name', $name)->getFirstItem();
+            $class = $this->taxClassCollectionFactory->create()
+                ->addFieldToFilter('class_name', $name)
+                ->getFirstItem();
             $classId = $class->getId();
 
             if ($classId == 0) {
@@ -226,6 +234,7 @@ class TaxRules implements ComponentInterface, ExportableComponentInterface
                     continue;
                 }
 
+                $classModel = $this->classModelFactory->create();
                 $classModel->setClassName($name)
                     ->setClassType($type);
                 $this->taxClassResource->save($classModel);
@@ -247,8 +256,9 @@ class TaxRules implements ComponentInterface, ExportableComponentInterface
      */
     private function createTaxRule(array $ruleData, ComponentContext $context, ComponentResult $result): void
     {
-        $rule = $this->ruleFactory->create();
-        $existing = $rule->getCollection()->addFieldToFilter('code', $ruleData['code'])->getFirstItem();
+        $existing = $this->ruleCollectionFactory->create()
+            ->addFieldToFilter('code', $ruleData['code'])
+            ->getFirstItem();
         $exists = (bool) $existing->getId();
 
         // Per-entity diff: an existing rule whose rate/class ids and scalar fields
@@ -284,7 +294,7 @@ class TaxRules implements ComponentInterface, ExportableComponentInterface
             return;
         }
 
-        $rule = $outcome === ReconciliationOutcome::Create ? $rule : $existing;
+        $rule = $outcome === ReconciliationOutcome::Create ? $this->ruleFactory->create() : $existing;
         $rule->setCode($ruleData['code'])
             ->setTaxRateIds($ruleData['tax_rate_ids'])
             ->setCustomerTaxClassIds($ruleData['customer_tax_class_ids'])
@@ -379,8 +389,9 @@ class TaxRules implements ComponentInterface, ExportableComponentInterface
      */
     private function removeTaxRule(string $code, bool $dryRun, ComponentResult $result): void
     {
-        $rule = $this->ruleFactory->create();
-        $existing = $rule->getCollection()->addFieldToFilter('code', $code)->getFirstItem();
+        $existing = $this->ruleCollectionFactory->create()
+            ->addFieldToFilter('code', $code)
+            ->getFirstItem();
 
         if (!$existing->getId()) {
             $this->log->logComment(
@@ -468,7 +479,7 @@ class TaxRules implements ComponentInterface, ExportableComponentInterface
     {
         $rows = [self::COLUMNS];
 
-        $collection = $this->ruleFactory->create()->getCollection();
+        $collection = $this->ruleCollectionFactory->create();
         if ($filter !== null && $filter !== '') {
             $collection->addFieldToFilter('code', ['like' => $filter . '%']);
         }
@@ -490,7 +501,7 @@ class TaxRules implements ComponentInterface, ExportableComponentInterface
      */
     private function loadRuleByCode(string $code): ?object
     {
-        $id = $this->ruleFactory->create()->getCollection()
+        $id = $this->ruleCollectionFactory->create()
             ->addFieldToFilter('code', $code)
             ->getFirstItem()
             ->getId();
@@ -544,7 +555,7 @@ class TaxRules implements ComponentInterface, ExportableComponentInterface
         $codes = [];
         foreach ($rateIds as $rateId) {
             $rate = $this->rateFactory->create();
-            $rate->load((int) $rateId);
+            $this->rateResource->load($rate, (int) $rateId);
             if ($rate->getId()) {
                 $codes[] = (string) $rate->getCode();
             }

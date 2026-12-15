@@ -16,6 +16,7 @@ use Magebit\Configurator\Component\Processor\SqlSplitProcessor;
 use Magebit\Configurator\Component\Sql;
 use Magebit\Configurator\Model\ComponentContext;
 use Magebit\Configurator\Model\ComponentResult;
+use Magento\Framework\App\Filesystem\DirectoryList;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -25,7 +26,7 @@ class SqlTest extends TestCase
     private LoggerInterface&MockObject $log;
     private Sql $component;
 
-    /** @var string base path the component resolves SQL files against (the BP constant) */
+    /** @var string Magento root the component resolves SQL files against */
     private string $basePath;
 
     /** @var string[] absolute paths of temp files created for a test, cleaned up in tearDown */
@@ -36,14 +37,13 @@ class SqlTest extends TestCase
         $this->processor = $this->createMock(SqlSplitProcessor::class);
         $this->log = $this->createMock(LoggerInterface::class);
 
-        // The component resolves file paths as `BP . '/' . $sqlFile`. Pin BP to a real
-        // temp directory so file_exists() is deterministic for these tests.
-        if (!defined('BP')) {
-            define('BP', sys_get_temp_dir());
-        }
-        $this->basePath = BP;
+        // The component resolves file paths against the Magento root. Point the root at a
+        // real temp directory so file_exists() is deterministic for these tests.
+        $this->basePath = sys_get_temp_dir();
+        $directoryList = $this->createMock(DirectoryList::class);
+        $directoryList->method('getRoot')->willReturn($this->basePath);
 
-        $this->component = new Sql($this->processor, $this->log);
+        $this->component = new Sql($this->processor, $this->log, $directoryList);
     }
 
     protected function tearDown(): void
@@ -84,7 +84,7 @@ class SqlTest extends TestCase
 
     public function testSkipsMissingFileWithoutExecutingOrRecording(): void
     {
-        // Reference a file that is guaranteed not to exist under BP.
+        // Reference a file that is guaranteed not to exist under the Magento root.
         $missing = 'definitely-missing-' . uniqid('', true) . '.sql';
 
         $this->processor->expects($this->never())->method('process');
@@ -147,7 +147,7 @@ class SqlTest extends TestCase
     }
 
     /**
-     * Creates a real (empty) file under BP and returns its path relative to BP,
+     * Creates a real (empty) file under the Magento root and returns its path relative to it,
      * which is what the YAML source supplies to the component.
      */
     private function givenSqlFileExists(string $name): string

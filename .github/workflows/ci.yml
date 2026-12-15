@@ -1,0 +1,111 @@
+name: CI
+
+on:
+  push:
+    branches: [magebit]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  basic:
+    name: Validate and lint / PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2', '8.3', '8.4', '8.5']
+    steps:
+      - name: Checkout module
+        uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          tools: composer:v2
+          coverage: none
+
+      - name: Validate composer.json
+        run: composer validate --no-check-publish
+
+      - name: Lint PHP files
+        run: find . -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 -P4 php -l
+
+  magento:
+    name: Magento ${{ matrix.magento }} / PHP ${{ matrix.php }}
+    needs: [basic]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every supported Magento line, each on the newest PHP it allows.
+        # "-latest" installs the newest patch of the line.
+        include:
+          - { magento: '2.4.6-latest', php: '8.2' }
+          - { magento: '2.4.7-latest', php: '8.3' }
+          - { magento: '2.4.8-latest', php: '8.4' }
+          - { magento: '2.4.9-latest', php: '8.5' }
+    steps:
+      - name: Checkout module
+        uses: actions/checkout@v4
+
+      - name: Allow phpstan/extension-installer composer plugin
+        run: composer config --global allow-plugins.phpstan/extension-installer true
+
+      # No access keys: the action installs Magento Open Source from the public
+      # Mage-OS mirror, so pull requests from forks run the same jobs.
+      - name: Set up Magento project with module
+        id: magento
+        uses: magebitcom/setup-magento-module-action@v1
+        with:
+          magento-version: ${{ matrix.magento }}
+          php-version: ${{ matrix.php }}
+          extra-packages: >-
+            phpstan/phpstan:^2.0
+            bitexpert/phpstan-magento:^0.42
+            phpstan/extension-installer:^1.4
+
+      - name: Validate composer.json
+        working-directory: ${{ steps.magento.outputs.module-path }}
+        run: composer validate --no-check-publish
+
+      - name: Lint PHP files
+        working-directory: ${{ steps.magento.outputs.module-path }}
+        run: find . -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 -P4 php -l
+
+      - name: Check coding standard
+        working-directory: ${{ steps.magento.outputs.project-path }}
+        run: >-
+          vendor/bin/phpcs
+          --standard="${{ steps.magento.outputs.module-path }}/phpcs.xml.dist"
+          --runtime-set ignore_warnings_on_exit 1
+          "${{ steps.magento.outputs.module-path }}"
+
+      # PHPStan needs the real generated factories: the bitexpert fallback that
+      # invents them does not work in PHPStan's parallel workers.
+      - name: Compile DI
+        working-directory: ${{ steps.magento.outputs.project-path }}
+        run: |
+          php bin/magento module:enable --all
+          php -d memory_limit=-1 bin/magento setup:di:compile
+
+      # Run from dev/tests/unit: Magento's phpunit.xml.dist points the Allure
+      # extension at allure/allure.config.php relative to the working directory.
+      - name: Run unit tests
+        working-directory: ${{ steps.magento.outputs.project-path }}/dev/tests/unit
+        run: >-
+          ../../../vendor/bin/phpunit -c phpunit.xml.dist
+          "${{ steps.magento.outputs.module-path }}/Test/Unit"
+
+      - name: Run PHPStan
+        working-directory: ${{ steps.magento.outputs.project-path }}
+        run: >-
+          vendor/bin/phpstan analyse
+          -c "${{ steps.magento.outputs.module-path }}/phpstan.neon"
+          --no-progress --memory-limit=4G

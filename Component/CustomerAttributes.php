@@ -15,6 +15,7 @@ use Magebit\Configurator\Exception\ComponentException;
 use Magebit\Configurator\Model\ComponentContext;
 use Magebit\Configurator\Model\ComponentResult;
 use Magebit\Configurator\Model\Reconciliation\ReconciliationGate;
+use Magento\Catalog\Model\ResourceModel\Attribute as CatalogAttributeResource;
 use Magento\Customer\Model\Customer;
 use Magento\Eav\Setup\EavSetup;
 use Magento\Framework\Api\SearchCriteriaBuilder;
@@ -71,7 +72,8 @@ class CustomerAttributes extends Attributes
         EavConfig $eavConfig,
         ReconciliationGate $gate,
         SearchCriteriaBuilder $searchCriteriaBuilder,
-        SwatchHelper $swatchHelper
+        SwatchHelper $swatchHelper,
+        CatalogAttributeResource $catalogAttributeResource
     ) {
         parent::__construct(
             $eavSetup,
@@ -81,7 +83,8 @@ class CustomerAttributes extends Attributes
             $eavConfig,
             $gate,
             $searchCriteriaBuilder,
-            $swatchHelper
+            $swatchHelper,
+            $catalogAttributeResource
         );
         $this->attributeConfigMap = array_merge($this->attributeConfigMap, $this->customerConfigMap);
     }

@@ -19,12 +19,18 @@ use Magebit\Configurator\Model\ComponentResult;
 use Magebit\Configurator\Model\Export\ExportContext;
 use Magebit\Configurator\Model\Reconciliation\ReconciliationGate;
 use Magento\Authorization\Model\ResourceModel\Role as RoleResource;
+use Magento\Authorization\Model\ResourceModel\Role\Collection as RoleCollection;
+use Magento\Authorization\Model\ResourceModel\Role\CollectionFactory as RoleCollectionFactory;
+use Magento\Authorization\Model\ResourceModel\Rules\Collection as RulesCollection;
+use Magento\Authorization\Model\ResourceModel\Rules\CollectionFactory as RulesCollectionFactory;
 use Magento\Authorization\Model\Role;
 use Magento\Authorization\Model\RoleFactory;
 use Magento\Authorization\Model\Rules;
 use Magento\Authorization\Model\RulesFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Magebit\Configurator\Test\Unit\Double\RulesStub;
+use Magebit\Configurator\Test\Unit\Double\RoleStub;
 
 class AdminRolesTest extends TestCase
 {
@@ -32,6 +38,8 @@ class AdminRolesTest extends TestCase
     private RoleResource&MockObject $roleResource;
     private RulesFactory&MockObject $rulesFactory;
     private LoggerInterface&MockObject $log;
+    private RoleCollectionFactory&MockObject $roleCollectionFactory;
+    private RulesCollectionFactory&MockObject $rulesCollectionFactory;
     private AdminRoles $component;
 
     protected function setUp(): void
@@ -46,6 +54,14 @@ class AdminRolesTest extends TestCase
             ->onlyMethods(['create'])
             ->getMock();
         $this->log = $this->createMock(LoggerInterface::class);
+        $this->roleCollectionFactory = $this->getMockBuilder(RoleCollectionFactory::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['create'])
+            ->getMock();
+        $this->rulesCollectionFactory = $this->getMockBuilder(RulesCollectionFactory::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['create'])
+            ->getMock();
 
         // Real gate over a version store that always reports "not newer".
         $versionManagement = $this->createMock(VersionManagementInterface::class);
@@ -57,7 +73,9 @@ class AdminRolesTest extends TestCase
             $this->roleResource,
             $this->rulesFactory,
             $this->log,
-            $gate
+            $gate,
+            $this->roleCollectionFactory,
+            $this->rulesCollectionFactory
         );
     }
 
@@ -193,6 +211,7 @@ class AdminRolesTest extends TestCase
         // Entry without a name is rejected; nothing is persisted.
         $this->roleResource->expects($this->never())->method('save');
         $this->roleFactory->expects($this->never())->method('create');
+        $this->roleCollectionFactory->expects($this->never())->method('create');
 
         $result = $this->execute([
             ['resources' => ['Magento_Backend::all']],
@@ -218,16 +237,13 @@ class AdminRolesTest extends TestCase
         $role->method('getRoleName')->willReturn('Editors');
         $role->method('getId')->willReturn(7);
 
-        $roleCollection = $this->createMock(\Magento\Authorization\Model\ResourceModel\Role\Collection::class);
+        $roleCollection = $this->createMock(RoleCollection::class);
         $roleCollection->method('addFieldToFilter')->willReturnSelf();
         $roleCollection->method('getIterator')->willReturn(new \ArrayIterator([$role]));
-        $roleModel = $this->roleMock(['getCollection']);
-        $roleModel->method('getCollection')->willReturn($roleCollection);
-        $this->roleFactory->method('create')->willReturn($roleModel);
+        $this->roleCollectionFactory->expects($this->once())->method('create')->willReturn($roleCollection);
 
         // Rules collection yields one allowed resource row.
-        $rulesModel = $this->givenRulesWithResources(['Magento_Backend::all']);
-        $this->rulesFactory->method('create')->willReturn($rulesModel);
+        $this->givenRulesWithResources(['Magento_Backend::all']);
 
         $exported = $this->component->export(new ExportContext([], true));
 
@@ -242,16 +258,12 @@ class AdminRolesTest extends TestCase
         $lookup = $this->roleMock(['getId']);
         $lookup->method('getId')->willReturn(7);
 
-        $collection = $this->createMock(\Magento\Authorization\Model\ResourceModel\Role\Collection::class);
+        $collection = $this->createMock(RoleCollection::class);
         $collection->method('addFieldToFilter')->willReturnSelf();
         $collection->method('getFirstItem')->willReturn($lookup);
+        $this->roleCollectionFactory->method('create')->willReturn($collection);
 
-        $roleModel = $this->roleMock(['getCollection']);
-        $roleModel->method('getCollection')->willReturn($collection);
-        $this->roleFactory->method('create')->willReturn($roleModel);
-
-        $rulesModel = $this->givenRulesWithResources(['Magento_Backend::content']);
-        $this->rulesFactory->method('create')->willReturn($rulesModel);
+        $this->givenRulesWithResources(['Magento_Backend::content']);
 
         $existing = ['adminroles' => [
             ['name' => 'Editors', 'version' => 2, 'resources' => ['stale']],
@@ -269,6 +281,7 @@ class AdminRolesTest extends TestCase
     {
         // An entry without a recognisable name is preserved verbatim and the DB is never queried.
         $this->roleFactory->expects($this->never())->method('create');
+        $this->roleCollectionFactory->expects($this->never())->method('create');
 
         $existing = ['adminroles' => [
             ['note' => 'free-form entry without a name'],
@@ -296,7 +309,7 @@ class AdminRolesTest extends TestCase
     }
 
     /**
-     * Wire the role factory so create() yields a Role whose name lookup resolves to
+     * Wire the role factory and the role collection so the name lookup resolves to
      * a first item with the given id (0 => no existing role).
      */
     private function givenRoleFromFactory(int $existingId): Role&MockObject
@@ -305,12 +318,12 @@ class AdminRolesTest extends TestCase
         $existing->method('getId')->willReturn($existingId);
         $existing->method('getRoleName')->willReturn('Editors');
 
-        $collection = $this->createMock(\Magento\Authorization\Model\ResourceModel\Role\Collection::class);
+        $collection = $this->createMock(RoleCollection::class);
         $collection->method('addFieldToFilter')->willReturnSelf();
         $collection->method('getFirstItem')->willReturn($existing);
+        $this->roleCollectionFactory->method('create')->willReturn($collection);
 
         $role = $this->roleMock([
-            'getCollection',
             'getId',
             'getRoleName',
             'setRoleName',
@@ -319,7 +332,6 @@ class AdminRolesTest extends TestCase
             'setUserType',
             'setSortOrder',
         ]);
-        $role->method('getCollection')->willReturn($collection);
         $role->method('getRoleName')->willReturn('Editors');
         $this->roleFactory->method('create')->willReturn($role);
 
@@ -327,38 +339,26 @@ class AdminRolesTest extends TestCase
     }
 
     /**
-     * Build a Role mock. AbstractModel data getters/setters such as getRoleName,
-     * setRoleName, setParentId, setRoleType, setUserType and setSortOrder are magic
-     * (@method) methods, so they must be declared via addMethods(); declared methods
-     * such as getId and getCollection go through onlyMethods().
+     * Build a Role mock. RoleStub declares the magic data accessors (getRoleName,
+     * setRoleName, setParentId, setRoleType, setUserType, setSortOrder) as real
+     * methods, so every method can be mocked through onlyMethods().
      *
      * @param string[] $methods
      */
     private function roleMock(array $methods): Role&MockObject
     {
-        $magic = ['getRoleName', 'setRoleName', 'setParentId', 'setRoleType', 'setUserType', 'setSortOrder'];
-
-        $addMethods = array_values(array_intersect($methods, $magic));
-        $onlyMethods = array_values(array_diff($methods, $magic));
-
-        $builder = $this->getMockBuilder(Role::class)->disableOriginalConstructor();
-        if ($onlyMethods !== []) {
-            $builder->onlyMethods($onlyMethods);
-        }
-        if ($addMethods !== []) {
-            $builder->addMethods($addMethods);
-        }
-
-        return $builder->getMock();
+        return $this->getMockBuilder(RoleStub::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods($methods)
+            ->getMock();
     }
 
     private function givenRules(): Rules&MockObject
     {
         // setRoleId/setResources are magic (@method) setters; saveRel is declared.
-        $rules = $this->getMockBuilder(Rules::class)
+        $rules = $this->getMockBuilder(RulesStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['saveRel'])
-            ->addMethods(['setRoleId', 'setResources'])
+            ->onlyMethods(['saveRel', 'setRoleId', 'setResources'])
             ->getMock();
         $rules->method('setRoleId')->willReturnSelf();
         $rules->method('setResources')->willReturnSelf();
@@ -368,29 +368,25 @@ class AdminRolesTest extends TestCase
     }
 
     /**
-     * A Rules model whose `allow` rules collection iterates the given resource ids.
+     * Wire the rules collection factory to iterate the given `allow` resource ids.
      *
      * @param string[] $resources
      */
-    private function givenRulesWithResources(array $resources): Rules&MockObject
+    private function givenRulesWithResources(array $resources): void
     {
         $rows = [];
         foreach ($resources as $resourceId) {
-            $rule = $this->getMockBuilder(Rules::class)
+            $rule = $this->getMockBuilder(RulesStub::class)
                 ->disableOriginalConstructor()
-                ->addMethods(['getResourceId'])
+                ->onlyMethods(['getResourceId'])
                 ->getMock();
             $rule->method('getResourceId')->willReturn($resourceId);
             $rows[] = $rule;
         }
 
-        $collection = $this->createMock(\Magento\Authorization\Model\ResourceModel\Rules\Collection::class);
+        $collection = $this->createMock(RulesCollection::class);
         $collection->method('addFieldToFilter')->willReturnSelf();
         $collection->method('getIterator')->willReturn(new \ArrayIterator($rows));
-
-        $rules = $this->createMock(Rules::class);
-        $rules->method('getCollection')->willReturn($collection);
-
-        return $rules;
+        $this->rulesCollectionFactory->method('create')->willReturn($collection);
     }
 }

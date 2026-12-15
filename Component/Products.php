@@ -13,6 +13,7 @@ namespace Magebit\Configurator\Component;
 use Magebit\Configurator\Api\ComponentInterface;
 use Magebit\Configurator\Api\ComponentMode;
 use Magento\Catalog\Model\ProductFactory;
+use Magento\Catalog\Model\ResourceModel\Product as ProductResource;
 use Magento\Catalog\Model\ResourceModel\Product\CollectionFactory as ProductCollectionFactory;
 use Magebit\Configurator\Api\LoggerInterface;
 use Magebit\Configurator\Component\Product\Image;
@@ -95,7 +96,8 @@ class Products implements ComponentInterface
         private readonly LoggerInterface $log,
         private readonly ProductCollectionFactory $productCollectionFactory,
         private readonly SourceItemInterfaceFactory $sourceItemFactory,
-        private readonly SourceItemsSaveInterface $sourceItemsSave
+        private readonly SourceItemsSaveInterface $sourceItemsSave,
+        private readonly ProductResource $productResource
     ) {
     }
 
@@ -241,6 +243,13 @@ class Products implements ComponentInterface
 
         try {
             $import = $this->importerFactory->create();
+        } catch (\Exception $e) {
+            $this->log->logError($e->getMessage());
+            $result->addError(sprintf('Product import failed: %s', $e->getMessage()));
+            return $result;
+        }
+
+        try {
             $import->setMultipleValueSeparator(self::SEPARATOR);
             $import->processImport($validatedProducts);
         } catch (\Exception $e) {
@@ -406,8 +415,8 @@ class Products implements ComponentInterface
                         $variations .= '|';
                     }
                     $productModel = $this->productFactory->create();
-                    $id = $productModel->getIdBySku($sku);
-                    $productModel->load($id);
+                    $id = $this->productResource->getIdBySku($sku);
+                    $this->productResource->load($productModel, $id);
 
                     if ($productModel->getId()) {
                         $configSkuAttributes = $this->constructAttributeData($attributes, $productModel);
@@ -448,7 +457,7 @@ class Products implements ComponentInterface
                 $skuAttributes = '';
                 break;
             }
-            $productAttribute = $productModel->getResource()->getAttribute($attributeCode);
+            $productAttribute = $this->productResource->getAttribute($attributeCode);
             if ($productAttribute !== false) {
                 if ($attrCounter > 1) {
                     $skuAttributes .= self::SEPARATOR;

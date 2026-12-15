@@ -30,6 +30,7 @@ use Magento\Framework\Indexer\IndexerInterface;
 use Magento\Indexer\Model\IndexerFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Magebit\Configurator\Test\Unit\Double\CustomerStub;
 
 class CustomersTest extends TestCase
 {
@@ -322,9 +323,9 @@ class CustomersTest extends TestCase
     {
         $customers = [];
         foreach ($existingEmails as $email) {
-            $customer = $this->getMockBuilder(Customer::class)
+            $customer = $this->getMockBuilder(CustomerStub::class)
                 ->disableOriginalConstructor()
-                ->addMethods(['getEmail'])
+                ->onlyMethods(['getEmail'])
                 ->getMock();
             $customer->method('getEmail')->willReturn($email);
             $customers[] = $customer;

@@ -24,8 +24,15 @@ use Magento\Tax\Model\Calculation\Rule;
 use Magento\Tax\Model\Calculation\RuleFactory;
 use Magento\Tax\Model\ClassModel;
 use Magento\Tax\Model\ClassModelFactory;
+use Magento\Tax\Model\ResourceModel\Calculation\Rate as RateResource;
+use Magento\Tax\Model\ResourceModel\Calculation\Rate\Collection as RateCollection;
+use Magento\Tax\Model\ResourceModel\Calculation\Rate\CollectionFactory as RateCollectionFactory;
 use Magento\Tax\Model\ResourceModel\Calculation\Rule as TaxRuleResource;
+use Magento\Tax\Model\ResourceModel\Calculation\Rule\Collection as RuleCollection;
+use Magento\Tax\Model\ResourceModel\Calculation\Rule\CollectionFactory as RuleCollectionFactory;
 use Magento\Tax\Model\ResourceModel\TaxClass as TaxClassResource;
+use Magento\Tax\Model\ResourceModel\TaxClass\Collection as TaxClassCollection;
+use Magento\Tax\Model\ResourceModel\TaxClass\CollectionFactory as TaxClassCollectionFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -37,6 +44,10 @@ class TaxRulesTest extends TestCase
     private TaxRuleResource&MockObject $taxRuleResource;
     private TaxClassResource&MockObject $taxClassResource;
     private LoggerInterface&MockObject $log;
+    private RateCollectionFactory&MockObject $rateCollectionFactory;
+    private TaxClassCollectionFactory&MockObject $taxClassCollectionFactory;
+    private RuleCollectionFactory&MockObject $ruleCollectionFactory;
+    private RateResource&MockObject $rateResource;
     private TaxRules $component;
 
     protected function setUp(): void
@@ -56,6 +67,19 @@ class TaxRulesTest extends TestCase
         $this->taxRuleResource = $this->createMock(TaxRuleResource::class);
         $this->taxClassResource = $this->createMock(TaxClassResource::class);
         $this->log = $this->createMock(LoggerInterface::class);
+        $this->rateCollectionFactory = $this->getMockBuilder(RateCollectionFactory::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['create'])
+            ->getMock();
+        $this->taxClassCollectionFactory = $this->getMockBuilder(TaxClassCollectionFactory::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['create'])
+            ->getMock();
+        $this->ruleCollectionFactory = $this->getMockBuilder(RuleCollectionFactory::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['create'])
+            ->getMock();
+        $this->rateResource = $this->createMock(RateResource::class);
 
         $versionManagement = $this->createMock(VersionManagementInterface::class);
         $versionManagement->method('isNewVersion')->willReturn(false);
@@ -68,7 +92,11 @@ class TaxRulesTest extends TestCase
             $this->taxRuleResource,
             $this->taxClassResource,
             $this->log,
-            $gate
+            $gate,
+            $this->rateCollectionFactory,
+            $this->taxClassCollectionFactory,
+            $this->ruleCollectionFactory,
+            $this->rateResource
         );
     }
 
@@ -92,6 +120,21 @@ class TaxRulesTest extends TestCase
         $result = $this->execute($this->sourceRows());
 
         $this->assertTrue($result->isSuccessful());
+        $this->assertSame(1, $result->getCreated());
+    }
+
+    public function testEachTaxClassNameGetsItsOwnLookup(): void
+    {
+        $this->givenRateLookupReturnsId(5);
+        // Two customer classes and one product class: three separate lookups, so the
+        // second name is not filtered on top of the first.
+        $this->givenTaxClassLookupReturnsId(3, 3);
+        $this->givenRuleLookup(0);
+
+        $rows = $this->sourceRows();
+        $rows[1][2] = 'Retail Customer,Wholesale';
+        $result = $this->execute($rows, true);
+
         $this->assertSame(1, $result->getCreated());
     }
 
@@ -143,13 +186,13 @@ class TaxRulesTest extends TestCase
         $existing = $this->createMock(Rule::class);
         $existing->method('getId')->willReturn(42);
 
-        $collection = $this->createMock(\Magento\Tax\Model\ResourceModel\Calculation\Rule\Collection::class);
+        $collection = $this->createMock(RuleCollection::class);
         $collection->method('addFieldToFilter')->willReturnSelf();
         $collection->method('getFirstItem')->willReturn($existing);
 
         // ... and the fully-loaded rule already matches the source row exactly.
+        $this->ruleCollectionFactory->method('create')->willReturn($collection);
         $loaded = $this->createMock(Rule::class);
-        $loaded->method('getCollection')->willReturn($collection);
         $loaded->method('getId')->willReturn(42);
         $loaded->method('getTaxRateIds')->willReturn([5]);
         $loaded->method('getCustomerTaxClassIds')->willReturn([3]);
@@ -274,12 +317,12 @@ class TaxRulesTest extends TestCase
         // collection-getFirstItem id source, and the loaded full rule.
         $rule = $this->fullyLoadedRule(7, 'VAT20');
 
-        $collection = $this->createMock(\Magento\Tax\Model\ResourceModel\Calculation\Rule\Collection::class);
+        $collection = $this->createMock(RuleCollection::class);
         $collection->method('addFieldToFilter')->willReturnSelf();
         $collection->method('getFirstItem')->willReturn($rule);
         $collection->method('getIterator')->willReturn(new \ArrayIterator([$rule]));
 
-        $rule->method('getCollection')->willReturn($collection);
+        $this->ruleCollectionFactory->method('create')->willReturn($collection);
         $this->ruleFactory->method('create')->willReturn($rule);
         $this->taxRuleResource->method('load')->willReturnSelf();
 
@@ -305,15 +348,11 @@ class TaxRulesTest extends TestCase
         ];
 
         // The tracked rule no longer exists in the DB (id 0) -> its existing row is kept verbatim.
-        $collection = $this->createMock(\Magento\Tax\Model\ResourceModel\Calculation\Rule\Collection::class);
+        $collection = $this->createMock(RuleCollection::class);
         $collection->method('addFieldToFilter')->willReturnSelf();
         $collection->method('getFirstItem')->willReturn($this->ruleWithId(0));
 
-        $this->ruleFactory->method('create')->willReturnCallback(function () use ($collection) {
-            $rule = $this->createMock(Rule::class);
-            $rule->method('getCollection')->willReturn($collection);
-            return $rule;
-        });
+        $this->ruleCollectionFactory->method('create')->willReturn($collection);
 
         $rows = $this->component->export(new ExportContext($existing, false));
 
@@ -327,6 +366,7 @@ class TaxRulesTest extends TestCase
         $existing = ['not-an-array-row'];
 
         $this->ruleFactory->expects($this->never())->method('create');
+        $this->ruleCollectionFactory->expects($this->never())->method('create');
 
         $rows = $this->component->export(new ExportContext($existing, false));
 
@@ -399,38 +439,37 @@ class TaxRulesTest extends TestCase
     }
 
     /**
-     * Make every rateFactory->create()->getCollection() chain resolve to a rate with $id.
+     * Make every rate code lookup resolve to a rate with $id.
      */
     private function givenRateLookupReturnsId(int $id): void
     {
         $rate = $this->createMock(Rate::class);
         $rate->method('getId')->willReturn($id);
 
-        $collection = $this->createMock(\Magento\Tax\Model\ResourceModel\Calculation\Rate\Collection::class);
+        $collection = $this->createMock(RateCollection::class);
         $collection->method('addFieldToFilter')->willReturnSelf();
         $collection->method('load')->willReturnSelf();
         $collection->method('getFirstItem')->willReturn($rate);
-
-        $rateModel = $this->createMock(Rate::class);
-        $rateModel->method('getCollection')->willReturn($collection);
-
-        $this->rateFactory->method('create')->willReturn($rateModel);
+        $this->rateCollectionFactory->method('create')->willReturn($collection);
     }
 
     /**
-     * Make every classModelFactory->create()->getCollection() chain resolve to a class with $id.
+     * Make every tax class name lookup resolve to a class with $id. The class model
+     * factory yields the model a missing class is created on.
      */
-    private function givenTaxClassLookupReturnsId(int $id): void
+    private function givenTaxClassLookupReturnsId(int $id, ?int $lookups = null): void
     {
         $class = $this->createMock(ClassModel::class);
         $class->method('getId')->willReturn($id);
 
-        $collection = $this->createMock(\Magento\Tax\Model\ResourceModel\TaxClass\Collection::class);
+        $collection = $this->createMock(TaxClassCollection::class);
         $collection->method('addFieldToFilter')->willReturnSelf();
         $collection->method('getFirstItem')->willReturn($class);
+        $this->taxClassCollectionFactory->expects($lookups === null ? $this->any() : $this->exactly($lookups))
+            ->method('create')
+            ->willReturn($collection);
 
         $classModel = $this->createMock(ClassModel::class);
-        $classModel->method('getCollection')->willReturn($collection);
         $classModel->method('setClassName')->willReturnSelf();
         $classModel->method('setClassType')->willReturnSelf();
         $classModel->method('getId')->willReturn($id);
@@ -439,7 +478,7 @@ class TaxRulesTest extends TestCase
     }
 
     /**
-     * Make the ruleFactory->create()->getCollection() lookup resolve to an existing rule
+     * Make the rule code lookup resolve to an existing rule
      * with $existingId (0 means "no existing rule"). Returns the model the component
      * will populate and save (the freshly-created one for create, the existing one for update).
      */
@@ -448,13 +487,12 @@ class TaxRulesTest extends TestCase
         $existing = $this->createMock(Rule::class);
         $existing->method('getId')->willReturn($existingId);
 
-        $collection = $this->createMock(\Magento\Tax\Model\ResourceModel\Calculation\Rule\Collection::class);
+        $collection = $this->createMock(RuleCollection::class);
         $collection->method('addFieldToFilter')->willReturnSelf();
         $collection->method('getFirstItem')->willReturn($existing);
+        $this->ruleCollectionFactory->method('create')->willReturn($collection);
 
         $created = $this->createMock(Rule::class);
-        $created->method('getCollection')->willReturn($collection);
-
         $this->ruleFactory->method('create')->willReturn($created);
 
         return $existingId ? $existing : $created;
@@ -485,13 +523,13 @@ class TaxRulesTest extends TestCase
 
     private function givenRateLoadById(int $id, string $code): void
     {
-        // rateCodesFromIds() calls rateFactory->create()->load($id)->getCode().
+        // rateCodesFromIds() loads each rate through the rate resource model.
         $rate = $this->createMock(Rate::class);
-        $rate->method('load')->willReturnSelf();
         $rate->method('getId')->willReturn($id);
         $rate->method('getCode')->willReturn($code);
 
         $this->rateFactory->method('create')->willReturn($rate);
+        $this->rateResource->expects($this->atLeastOnce())->method('load')->with($rate, $id);
     }
 
     private function givenClassLoadById(int $id, string $name): void

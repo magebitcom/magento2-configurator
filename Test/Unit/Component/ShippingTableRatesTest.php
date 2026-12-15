@@ -18,14 +18,17 @@ use Magebit\Configurator\Model\ComponentResult;
 use Magebit\Configurator\Model\Export\ExportContext;
 use Magento\Directory\Model\Region;
 use Magento\Directory\Model\RegionFactory;
+use Magento\Directory\Model\ResourceModel\Region as RegionResource;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\DB\Select;
 use Magento\OfflineShipping\Model\ResourceModel\Carrier\Tablerate;
 use Magento\OfflineShipping\Model\ResourceModel\Carrier\TablerateFactory;
+use Magento\Store\Model\ResourceModel\Website as WebsiteResource;
 use Magento\Store\Model\Website;
 use Magento\Store\Model\WebsiteFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Magebit\Configurator\Test\Unit\Double\RegionStub;
 
 class ShippingTableRatesTest extends TestCase
 {
@@ -35,6 +38,8 @@ class ShippingTableRatesTest extends TestCase
     private LoggerInterface&MockObject $log;
     private Tablerate&MockObject $tablerateModel;
     private AdapterInterface&MockObject $connection;
+    private WebsiteResource&MockObject $websiteResource;
+    private RegionResource&MockObject $regionResource;
     private ShippingTableRates $component;
 
     protected function setUp(): void
@@ -52,6 +57,8 @@ class ShippingTableRatesTest extends TestCase
             ->onlyMethods(['create'])
             ->getMock();
         $this->log = $this->createMock(LoggerInterface::class);
+        $this->websiteResource = $this->createMock(WebsiteResource::class);
+        $this->regionResource = $this->createMock(RegionResource::class);
 
         $this->connection = $this->createMock(AdapterInterface::class);
         $this->tablerateModel = $this->createMock(Tablerate::class);
@@ -63,7 +70,9 @@ class ShippingTableRatesTest extends TestCase
             $this->tablerateFactory,
             $this->websiteFactory,
             $this->regionFactory,
-            $this->log
+            $this->log,
+            $this->websiteResource,
+            $this->regionResource
         );
     }
 
@@ -335,8 +344,8 @@ class ShippingTableRatesTest extends TestCase
     {
         $website = $this->createMock(Website::class);
         $website->method('getId')->willReturn($id);
-        $website->method('load')->willReturnSelf();
         $this->websiteFactory->method('create')->willReturn($website);
+        $this->websiteResource->expects($this->atLeastOnce())->method('load')->with($website, $code, 'code');
     }
 
     private function givenWebsiteCode(int $id, string $code): void
@@ -344,8 +353,8 @@ class ShippingTableRatesTest extends TestCase
         $website = $this->createMock(Website::class);
         $website->method('getId')->willReturn($id);
         $website->method('getCode')->willReturn($code);
-        $website->method('load')->willReturnSelf();
         $this->websiteFactory->method('create')->willReturn($website);
+        $this->websiteResource->expects($this->atLeastOnce())->method('load')->with($website, $id);
     }
 
     private function givenRegionResolvesTo(string $code, string $countryId, ?int $regionId): void
@@ -358,17 +367,15 @@ class ShippingTableRatesTest extends TestCase
 
     private function givenRegionCode(int $regionId, string $code): void
     {
-        // getCode() on Region is a magic data-model getter, so it must be
-        // declared via addMethods(); load()/getId() are real declared methods.
-        $region = $this->getMockBuilder(Region::class)
+        // getCode() on Region is a magic data-model getter, declared on RegionStub.
+        $region = $this->getMockBuilder(RegionStub::class)
             ->disableOriginalConstructor()
-            ->addMethods(['getCode'])
-            ->onlyMethods(['getId', 'load'])
+            ->onlyMethods(['getCode', 'getId'])
             ->getMock();
         $region->method('getId')->willReturn($regionId);
         $region->method('getCode')->willReturn($code);
-        $region->method('load')->willReturnSelf();
         $this->regionFactory->method('create')->willReturn($region);
+        $this->regionResource->expects($this->atLeastOnce())->method('load')->with($region, $regionId);
     }
 
     private function givenSelect(): void

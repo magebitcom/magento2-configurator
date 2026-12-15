@@ -21,6 +21,7 @@ use Magebit\Configurator\Model\ComponentContext;
 use Magebit\Configurator\Model\ComponentResult;
 use Exception;
 use Magento\Framework\App\Area;
+use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\App\State;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Yaml\Parser;
@@ -116,7 +117,8 @@ class Processor
         FullModuleList $fullModuleList,
         Dir $dir,
         Manager $manager,
-        VersionManagementInterface $versionManagement
+        VersionManagementInterface $versionManagement,
+        private readonly DirectoryList $directoryList
     ) {
         $this->componentList = $componentList;
         $this->state = $state;
@@ -510,7 +512,7 @@ class Processor
     private function getMasterYaml(): array
     {
         // Read master yaml
-        $masterPath = BP . '/app/etc/master.yaml';
+        $masterPath = $this->directoryList->getRoot() . '/app/etc/master.yaml';
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
         if (!file_exists($masterPath)) {
             throw new ComponentException("Master YAML does not exist. Please create one in $masterPath");
@@ -526,8 +528,9 @@ class Processor
         $additionalSources = $master['additional_sources'] ?? [];
         unset($master['additional_sources']);
 
+        $root = $this->directoryList->getRoot();
         foreach ($additionalSources as $additionalSource) {
-           $additionalPath = BP . '/' . $additionalSource;
+           $additionalPath = $root . '/' . $additionalSource;
             if (!file_exists($additionalPath)) {
                 throw new ComponentException("Additional source $additionalSource YAML does not exist.");
             }
@@ -538,7 +541,7 @@ class Processor
             foreach($additional as $key => $value) {
                 foreach($value['sources'] as &$source) {
                     if (str_starts_with($source, './configurator/')) {
-                        $source = str_replace(BP . '/', '', dirname($additionalPath)) . substr($source, 1);
+                        $source = str_replace($root . '/', '', dirname($additionalPath)) . substr($source, 1);
                     }
                 }
 
@@ -658,6 +661,8 @@ class Processor
                 return $this->parseJsonData($sourceData);
             }
         }
+
+        throw new ComponentException(sprintf('Source "%s" has an unsupported type "%s".', $source, $sourceType));
     }
 
     /**
@@ -678,7 +683,7 @@ class Processor
             );
         }
 
-        $path = BP . '/' . $source;
+        $path = $this->directoryList->getRoot() . '/' . $source;
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
         if ($this->isSourceRemote($source) === false && !file_exists($path)) {
             throw new ComponentException(
@@ -732,9 +737,12 @@ class Processor
      */
     private function getData($source): string|bool|null
     {
-        return ($this->isSourceRemote($source) === true) ?
-            $this->getRemoteData($source) :
-            file_get_contents(BP . '/' . $source); // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        if ($this->isSourceRemote($source) === true) {
+            return $this->getRemoteData($source);
+        }
+
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction
+        return file_get_contents($this->directoryList->getRoot() . '/' . $source);
     }
 
     /**
@@ -852,8 +860,9 @@ class Processor
             return $this->openRemoteSource((string) $source)[0];
         }
 
+        // Local sources resolve against the Magento root, like the existence check and the other parsers.
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
-        return fopen($source, 'r');
+        return fopen($this->directoryList->getRoot() . '/' . $source, 'r');
     }
 
     /**
@@ -867,12 +876,12 @@ class Processor
 
         // Read the header row
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
-        $headerRow = fgetcsv($handle);
+        $headerRow = fgetcsv($handle, null, ',', '"', '\\');
         $csvData = [$headerRow];
 
         // Read all other rows and build up an array, with row headers as keys
         // phpcs:ignore Magento2.Functions.DiscouragedFunction
-        while (($csvLine = fgetcsv($handle)) !== false) {
+        while (($csvLine = fgetcsv($handle, null, ',', '"', '\\')) !== false) {
             $csvRow = [];
 
             foreach (array_keys($headerRow) as $key) {

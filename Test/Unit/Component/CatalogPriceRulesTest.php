@@ -21,57 +21,25 @@ use Magebit\Configurator\Model\Export\ExportContext;
 use Magebit\Configurator\Model\Reconciliation\ReconciliationGate;
 use Magento\CatalogRule\Api\CatalogRuleRepositoryInterface;
 use Magento\CatalogRule\Model\ResourceModel\Rule\Collection;
+use Magento\CatalogRule\Model\ResourceModel\Rule\CollectionFactory as RuleCollectionFactory;
 use Magento\CatalogRule\Model\Rule;
 use Magento\CatalogRule\Model\Rule\Job;
 use Magento\CatalogRule\Model\RuleFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
-// Magento\CatalogRule\Model\RuleFactory is a DI-generated factory; nothing in the
-// unit-test environment guarantees it has been generated, so PHPUnit's
-// reflection-based mock builder may not find it. Provide a minimal stub matching
-// the generated factory signature (create() yields a Rule model) so the component
-// can be constructed and the factory mocked.
-if (!class_exists(RuleFactory::class)) {
-    eval(
-        'namespace Magento\CatalogRule\Model;'
-        . ' class RuleFactory {'
-        . ' public function create(array $data = []) {} }'
-    );
-}
-
-// The processor's removal path is exercised against a real CatalogRuleRepository
-// and Job. As with RuleFactory above, these Magento types are not guaranteed to
-// exist in the unit-test environment, so provide minimal stubs matching the
-// signatures the processor relies on (deleteById/save, applyAll).
-if (!interface_exists(CatalogRuleRepositoryInterface::class)) {
-    eval(
-        'namespace Magento\CatalogRule\Api;'
-        . ' interface CatalogRuleRepositoryInterface {'
-        . ' public function save($rule);'
-        . ' public function deleteById($ruleId); }'
-    );
-}
-
-if (!class_exists(Job::class)) {
-    eval(
-        'namespace Magento\CatalogRule\Model\Rule;'
-        . ' class Job { public function applyAll() {} }'
-    );
-}
-
 class CatalogPriceRulesTest extends TestCase
 {
     private CatalogPriceRulesProcessor&MockObject $processor;
     private LoggerInterface&MockObject $log;
-    private RuleFactory&MockObject $ruleFactory;
+    private RuleCollectionFactory&MockObject $ruleCollectionFactory;
     private CatalogPriceRules $component;
 
     protected function setUp(): void
     {
         $this->processor = $this->createMock(CatalogPriceRulesProcessor::class);
         $this->log = $this->createMock(LoggerInterface::class);
-        $this->ruleFactory = $this->getMockBuilder(RuleFactory::class)
+        $this->ruleCollectionFactory = $this->getMockBuilder(RuleCollectionFactory::class)
             ->disableOriginalConstructor()
             ->onlyMethods(['create'])
             ->getMock();
@@ -79,7 +47,7 @@ class CatalogPriceRulesTest extends TestCase
         $this->component = new CatalogPriceRules(
             $this->processor,
             $this->log,
-            $this->ruleFactory
+            $this->ruleCollectionFactory
         );
     }
 
@@ -207,7 +175,7 @@ class CatalogPriceRulesTest extends TestCase
         $collection = $this->givenCollection([$rule]);
         // Full export has no filter, so addFieldToFilter must not be applied.
         $collection->expects($this->never())->method('addFieldToFilter');
-        $this->ruleFactory->method('create')->willReturn($this->givenRuleWithCollection($collection));
+        $this->ruleCollectionFactory->method('create')->willReturn($collection);
 
         $out = $this->component->export(new ExportContext([], true, null, false));
 
@@ -235,7 +203,7 @@ class CatalogPriceRulesTest extends TestCase
             ->method('addFieldToFilter')
             ->with('name', ['like' => 'Summer%'])
             ->willReturnSelf();
-        $this->ruleFactory->method('create')->willReturn($this->givenRuleWithCollection($collection));
+        $this->ruleCollectionFactory->method('create')->willReturn($collection);
 
         $out = $this->component->export(new ExportContext([], true, 'Summer', false));
 
@@ -266,7 +234,7 @@ class CatalogPriceRulesTest extends TestCase
             ->willReturnSelf();
         $collection->method('getSize')->willReturn(1);
         $collection->method('getFirstItem')->willReturn($rule);
-        $this->ruleFactory->method('create')->willReturn($this->givenRuleWithCollection($collection));
+        $this->ruleCollectionFactory->method('create')->willReturn($collection);
 
         $out = $this->component->export(new ExportContext($existing, false, null, false));
 
@@ -290,7 +258,7 @@ class CatalogPriceRulesTest extends TestCase
         $collection = $this->givenCollection([]);
         $collection->method('addFieldToFilter')->willReturnSelf();
         $collection->method('getSize')->willReturn(0);
-        $this->ruleFactory->method('create')->willReturn($this->givenRuleWithCollection($collection));
+        $this->ruleCollectionFactory->method('create')->willReturn($collection);
 
         $out = $this->component->export(new ExportContext($existing, false, null, false));
 
@@ -384,18 +352,24 @@ class CatalogPriceRulesTest extends TestCase
     }
 
     /**
-     * Build a real processor whose ruleFactory->create()->getCollection() yields
-     * the given collection, wired to the given repository and stub Job/gate.
+     * Build a real processor whose rule collection factory yields the given
+     * collection, wired to the given repository and stub Job/gate.
      */
     private function givenProcessor(
         Collection&MockObject $collection,
         CatalogRuleRepositoryInterface&MockObject $repo
     ): CatalogPriceRulesProcessor {
+        // Removal never builds a new rule model.
         $ruleFactory = $this->getMockBuilder(RuleFactory::class)
             ->disableOriginalConstructor()
             ->onlyMethods(['create'])
             ->getMock();
-        $ruleFactory->method('create')->willReturn($this->givenRuleWithCollection($collection));
+        $ruleFactory->expects($this->never())->method('create');
+        $ruleCollectionFactory = $this->getMockBuilder(RuleCollectionFactory::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['create'])
+            ->getMock();
+        $ruleCollectionFactory->expects($this->once())->method('create')->willReturn($collection);
 
         $job = $this->getMockBuilder(Job::class)
             ->disableOriginalConstructor()
@@ -407,7 +381,8 @@ class CatalogPriceRulesTest extends TestCase
             $ruleFactory,
             $repo,
             $job,
-            $gate
+            $gate,
+            $ruleCollectionFactory
         );
     }
 
@@ -457,20 +432,5 @@ class CatalogPriceRulesTest extends TestCase
         $collection->method('getIterator')->willReturn(new ArrayIterator($rules));
 
         return $collection;
-    }
-
-    /**
-     * Wraps a collection in a Rule model whose getCollection() returns it,
-     * mirroring $this->ruleFactory->create()->getCollection().
-     */
-    private function givenRuleWithCollection(Collection&MockObject $collection): Rule&MockObject
-    {
-        $rule = $this->getMockBuilder(Rule::class)
-            ->disableOriginalConstructor()
-            ->onlyMethods(['getCollection'])
-            ->getMock();
-        $rule->method('getCollection')->willReturn($collection);
-
-        return $rule;
     }
 }

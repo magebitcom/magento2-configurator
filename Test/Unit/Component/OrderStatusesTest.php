@@ -24,6 +24,7 @@ use Magento\Sales\Model\ResourceModel\Order\Status as StatusResource;
 use Magento\Sales\Model\ResourceModel\Order\StatusFactory as StatusResourceFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Magebit\Configurator\Test\Unit\Double\StatusStub;
 
 class OrderStatusesTest extends TestCase
 {
@@ -422,10 +423,9 @@ class OrderStatusesTest extends TestCase
      */
     private function newStatusMock(): Status&MockObject
     {
-        return $this->getMockBuilder(Status::class)
+        return $this->getMockBuilder(StatusStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['setData', 'assignState', 'getResourceCollection'])
-            ->addMethods(['getStatus', 'getLabel', 'getState'])
+            ->onlyMethods(['setData', 'assignState', 'getResourceCollection', 'getStatus', 'getLabel', 'getState'])
             ->getMock();
     }
 

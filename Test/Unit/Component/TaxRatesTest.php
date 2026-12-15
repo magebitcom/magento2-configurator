@@ -16,9 +16,8 @@ use Magebit\Configurator\Component\TaxRates;
 use Magebit\Configurator\Model\ComponentContext;
 use Magebit\Configurator\Model\ComponentResult;
 use Magebit\Configurator\Model\Export\ExportContext;
-use Magento\Tax\Model\Calculation\Rate;
-use Magento\Tax\Model\Calculation\RateFactory;
 use Magento\Tax\Model\ResourceModel\Calculation\Rate\Collection;
+use Magento\Tax\Model\ResourceModel\Calculation\Rate\CollectionFactory as RateCollectionFactory;
 use Magento\TaxImportExport\Model\Rate\CsvImportHandler;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -27,14 +26,14 @@ class TaxRatesTest extends TestCase
 {
     private CsvImportHandler&MockObject $csvImportHandler;
     private LoggerInterface&MockObject $log;
-    private RateFactory&MockObject $rateFactory;
+    private RateCollectionFactory&MockObject $rateCollectionFactory;
     private TaxRates $component;
 
     protected function setUp(): void
     {
         $this->csvImportHandler = $this->createMock(CsvImportHandler::class);
         $this->log = $this->createMock(LoggerInterface::class);
-        $this->rateFactory = $this->getMockBuilder(RateFactory::class)
+        $this->rateCollectionFactory = $this->getMockBuilder(RateCollectionFactory::class)
             ->disableOriginalConstructor()
             ->onlyMethods(['create'])
             ->getMock();
@@ -42,7 +41,7 @@ class TaxRatesTest extends TestCase
         $this->component = new TaxRates(
             $this->csvImportHandler,
             $this->log,
-            $this->rateFactory
+            $this->rateCollectionFactory
         );
     }
 
@@ -75,7 +74,7 @@ class TaxRatesTest extends TestCase
     public function testMaintainModeReimportsWithoutDroppingExisting(): void
     {
         // Maintain mode never consults the rate collection: it always re-imports.
-        $this->rateFactory->expects($this->never())->method('create');
+        $this->rateCollectionFactory->expects($this->never())->method('create');
         $this->csvImportHandler->expects($this->once())->method('importFromCsvFile');
 
         $result = $this->execute($this->sampleSource(), false, ComponentMode::Maintain);
@@ -87,7 +86,7 @@ class TaxRatesTest extends TestCase
     public function testVersionBumpReimportsWithoutDroppingExisting(): void
     {
         // A declared version short-circuits the create-mode drop; import always runs.
-        $this->rateFactory->expects($this->never())->method('create');
+        $this->rateCollectionFactory->expects($this->never())->method('create');
         $this->csvImportHandler->expects($this->once())->method('importFromCsvFile');
 
         $result = $this->execute($this->sampleSource(), false, ComponentMode::Create, 5);
@@ -137,7 +136,7 @@ class TaxRatesTest extends TestCase
 
     public function testRecordsErrorWhenNoRowData(): void
     {
-        $this->rateFactory->expects($this->never())->method('create');
+        $this->rateCollectionFactory->expects($this->never())->method('create');
         $this->csvImportHandler->expects($this->never())->method('importFromCsvFile');
 
         // Empty data array -> $data[0] not set -> error, no import.
@@ -191,7 +190,7 @@ class TaxRatesTest extends TestCase
             ->method('addFieldToFilter')
             ->with('code', ['like' => 'US-%'])
             ->willReturnSelf();
-        $this->rateFactory->method('create')->willReturn($this->wrapCollection($collection));
+        $this->rateCollectionFactory->method('create')->willReturn($collection);
 
         $out = $this->component->export(new ExportContext([], true, 'US-'));
 
@@ -232,7 +231,7 @@ class TaxRatesTest extends TestCase
 
     public function testExportRefreshReturnsExistingWhenNoHeader(): void
     {
-        $this->rateFactory->expects($this->never())->method('create');
+        $this->rateCollectionFactory->expects($this->never())->method('create');
 
         // No header row -> nothing to refresh, return the input verbatim.
         $out = $this->component->export(new ExportContext(['not-a-row'], false));
@@ -364,21 +363,6 @@ class TaxRatesTest extends TestCase
             ->getMock();
         $collection->method('getIterator')->willReturn(new \ArrayIterator($rates));
         $collection->method('addFieldToFilter')->willReturnSelf();
-        $this->rateFactory->method('create')->willReturn($this->wrapCollection($collection));
-    }
-
-    /**
-     * The component calls $this->rateFactory->create()->getCollection(); wrap the
-     * collection in a Rate model whose getCollection() returns it.
-     */
-    private function wrapCollection(Collection&MockObject $collection): Rate&MockObject
-    {
-        $rate = $this->getMockBuilder(Rate::class)
-            ->disableOriginalConstructor()
-            ->onlyMethods(['getCollection'])
-            ->getMock();
-        $rate->method('getCollection')->willReturn($collection);
-
-        return $rate;
+        $this->rateCollectionFactory->method('create')->willReturn($collection);
     }
 }

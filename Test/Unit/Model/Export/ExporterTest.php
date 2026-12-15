@@ -12,22 +12,14 @@ namespace Magebit\Configurator\Test\Unit\Model\Export;
 
 use Magebit\Configurator\Api\ComponentInterface;
 use Magebit\Configurator\Api\ComponentListInterface;
-use Magebit\Configurator\Api\ExportableComponentInterface;
 use Magebit\Configurator\Api\LoggerInterface;
 use Magebit\Configurator\Model\Export\ExportContext;
 use Magebit\Configurator\Model\Export\Exporter;
+use Magebit\Configurator\Test\Unit\Double\ExportableComponentStub;
+use Magento\Framework\App\Filesystem\DirectoryList;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Yaml\Yaml;
-
-/**
- * An exportable component for use in these tests: it returns whatever data it
- * was primed with, and records the ExportContext it last received so the test
- * can assert on full vs refresh behaviour.
- */
-interface ExportableComponentStub extends ComponentInterface, ExportableComponentInterface
-{
-}
 
 class ExporterTest extends TestCase
 {
@@ -35,7 +27,7 @@ class ExporterTest extends TestCase
     private LoggerInterface&MockObject $log;
     private Exporter $exporter;
 
-    /** @var string base path the exporter resolves files against (the BP constant) */
+    /** @var string Magento root the exporter resolves files against */
     private string $basePath;
 
     /** @var string[] absolute paths created for a test, cleaned up in tearDown */
@@ -46,17 +38,16 @@ class ExporterTest extends TestCase
         $this->componentList = $this->createMock(ComponentListInterface::class);
         $this->log = $this->createMock(LoggerInterface::class);
 
-        // The exporter reads master.yaml and writes sources relative to BP. Pin BP
-        // to a unique real temp directory so the filesystem behaviour is deterministic.
-        if (!defined('BP')) {
-            define('BP', sys_get_temp_dir() . '/configurator-export-' . uniqid());
-        }
-        $this->basePath = BP;
-        if (!is_dir($this->basePath . '/app/etc')) {
-            mkdir($this->basePath . '/app/etc', 0777, true);
+        // The exporter reads master.yaml and writes sources relative to the Magento
+        // root. Point the root at a unique temp directory so the tests never touch a real install.
+        $this->basePath = sys_get_temp_dir() . '/configurator-export-' . uniqid();
+        $directoryList = $this->createMock(DirectoryList::class);
+        $directoryList->method('getRoot')->willReturn($this->basePath);
+        if (!is_dir($this->basePath . '/app/etc/configurator')) {
+            mkdir($this->basePath . '/app/etc/configurator', 0777, true);
         }
 
-        $this->exporter = new Exporter($this->componentList, $this->log);
+        $this->exporter = new Exporter($this->componentList, $this->log, $directoryList);
     }
 
     protected function tearDown(): void
@@ -114,6 +105,9 @@ class ExporterTest extends TestCase
         $this->assertStringContainsString('Not writing footer.html: PHP tag', $result['errors'][0]);
     }
 
+    /**
+     * @dataProvider exportModes
+     */
     #[\PHPUnit\Framework\Attributes\DataProvider('exportModes')]
     public function testLeavesTargetFileUntouchedWhenComponentReportsErrors(bool $full): void
     {
@@ -361,7 +355,7 @@ class ExporterTest extends TestCase
     }
 
     /**
-     * Resolve a BP-relative source to its absolute path and schedule it for cleanup.
+     * Resolve a root-relative source to its absolute path and schedule it for cleanup.
      */
     private function trackPath(string $source): string
     {

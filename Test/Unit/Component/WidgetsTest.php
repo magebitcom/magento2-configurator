@@ -25,6 +25,7 @@ use Magento\Framework\Api\SearchCriteria;
 use Magento\Framework\Api\SearchCriteriaBuilder;
 use Magento\Framework\App\State as AppState;
 use Magento\Framework\Serialize\SerializerInterface;
+use Magento\Store\Model\ResourceModel\Store as StoreResource;
 use Magento\Store\Model\Store;
 use Magento\Store\Model\StoreFactory;
 use Magento\Theme\Model\ResourceModel\Theme\Collection as ThemeCollection;
@@ -36,12 +37,14 @@ use Magento\Widget\Model\Widget\Instance;
 use Magento\Widget\Model\Widget\InstanceFactory as WidgetInstanceFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
+use Magebit\Configurator\Test\Unit\Double\InstanceStub;
 
 class WidgetsTest extends TestCase
 {
     private WidgetCollection&MockObject $widgetCollection;
     private WidgetInstanceFactory&MockObject $widgetFactory;
     private StoreFactory&MockObject $storeFactory;
+    private StoreResource&MockObject $storeResource;
     private ThemeCollectionFactory&MockObject $themeCollection;
     private SerializerInterface&MockObject $serializer;
     private LoggerInterface&MockObject $log;
@@ -63,6 +66,7 @@ class WidgetsTest extends TestCase
             ->disableOriginalConstructor()
             ->onlyMethods(['create'])
             ->getMock();
+        $this->storeResource = $this->createMock(StoreResource::class);
         $this->themeCollection = $this->getMockBuilder(ThemeCollectionFactory::class)
             ->disableOriginalConstructor()
             ->onlyMethods(['create'])
@@ -99,7 +103,8 @@ class WidgetsTest extends TestCase
             $this->blockRepository,
             $this->criteriaBuilder,
             $this->widgetResource,
-            $gate
+            $gate,
+            $this->storeResource
         );
     }
 
@@ -519,6 +524,16 @@ class WidgetsTest extends TestCase
     /**
      * @param array $widgets list of widget arrays (the top-level source data)
      */
+    public function testStoreCodesAreLoadedThroughTheStoreResource(): void
+    {
+        $store = $this->createMock(Store::class);
+        $store->method('getId')->willReturn(4);
+        $this->storeFactory->method('create')->willReturn($store);
+        $this->storeResource->expects($this->once())->method('load')->with($store, 'lv', 'code');
+
+        $this->assertSame('4', $this->component->getCommaSeparatedStoreIds(['lv']));
+    }
+
     private function execute(
         array $widgets,
         bool $dryRun = false,
@@ -605,15 +620,14 @@ class WidgetsTest extends TestCase
 
     /**
      * Mock a widget Instance. Its accessors (getInstanceType/getTitle/getThemeId)
-     * are magic __call methods on the underlying model, so they are registered via
-     * addMethods(); getData/setData/getId/load are real and stay onlyMethods().
+     * are magic __call methods on the underlying model, declared on InstanceStub so
+     * they can be mocked through onlyMethods() next to getData/setData/getId.
      */
     private function instanceMock(): Instance&MockObject
     {
-        return $this->getMockBuilder(Instance::class)
+        return $this->getMockBuilder(InstanceStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getId', 'getData', 'setData'])
-            ->addMethods(['getInstanceType', 'getTitle', 'getThemeId'])
+            ->onlyMethods(['getId', 'getData', 'setData', 'getInstanceType', 'getTitle', 'getThemeId'])
             ->getMock();
     }
 }

@@ -1,0 +1,14 @@
+# Run after bin/magento setup:di:compile: generated factories must exist in generated/code.
+# Without it, PHPStan's parallel workers report generated factories as unknown classes.
+parameters:
+    level: 1
+    paths:
+        - Api
+        - Component
+        - Console
+        - Exception
+        - Model
+        - Setup
+        - ViewModel
+    excludePaths:
+        - Test/*

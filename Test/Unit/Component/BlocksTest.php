@@ -22,18 +22,16 @@ use Magento\Cms\Api\BlockRepositoryInterface;
 use Magento\Cms\Api\Data\BlockInterfaceFactory;
 use Magento\Cms\Model\Block;
 use Magento\Cms\Model\ResourceModel\Block\Collection;
+use Magento\Cms\Model\ResourceModel\Block\CollectionFactory as BlockCollectionFactory;
+use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\Escaper;
 use Magento\Framework\ObjectManagerInterface;
+use Magento\Store\Model\ResourceModel\Store as StoreResource;
 use Magento\Store\Model\Store;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Filesystem\Filesystem;
-
-// The component references the global BP base-dir constant when writing `source:`
-// content files; define a stub so path resolution does not fatal under unit tests.
-if (!defined('BP')) {
-    define('BP', sys_get_temp_dir());
-}
+use Magebit\Configurator\Test\Unit\Double\BlockStub;
 
 class BlocksTest extends TestCase
 {
@@ -45,6 +43,10 @@ class BlocksTest extends TestCase
     private Escaper&MockObject $escaper;
     private ObjectManagerInterface&MockObject $objectManager;
     private VersionManagementInterface&MockObject $versionManagement;
+    private BlockCollectionFactory&MockObject $blockCollectionFactory;
+    private StoreResource&MockObject $storeResource;
+    private DirectoryList&MockObject $directoryList;
+    private string $root;
     private Blocks $component;
 
     protected function setUp(): void
@@ -59,6 +61,15 @@ class BlocksTest extends TestCase
         $this->filesystem = $this->createMock(Filesystem::class);
         $this->escaper = $this->createMock(Escaper::class);
         $this->objectManager = $this->createMock(ObjectManagerInterface::class);
+        $this->blockCollectionFactory = $this->getMockBuilder(BlockCollectionFactory::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['create'])
+            ->getMock();
+        $this->storeResource = $this->createMock(StoreResource::class);
+        // Content files resolve against the Magento root; point it at the temp dir.
+        $this->root = sys_get_temp_dir();
+        $this->directoryList = $this->createMock(DirectoryList::class);
+        $this->directoryList->method('getRoot')->willReturn($this->root);
 
         // Real gate over a version store that reports "not newer" by default.
         $this->versionManagement = $this->createMock(VersionManagementInterface::class);
@@ -73,7 +84,10 @@ class BlocksTest extends TestCase
             $this->filesystem,
             $this->escaper,
             $gate,
-            $this->objectManager
+            $this->objectManager,
+            $this->blockCollectionFactory,
+            $this->storeResource,
+            $this->directoryList
         );
     }
 
@@ -82,12 +96,8 @@ class BlocksTest extends TestCase
         // Empty collection -> no existing block -> create path.
         $collection = $this->givenCollection([]);
         $newBlock = $this->givenBlockMock();
-
-        // First create() yields the collection source, second yields the new block.
-        $this->blockFactory->method('create')->willReturnOnConsecutiveCalls(
-            $this->givenCollectionSource($collection),
-            $newBlock
-        );
+        $this->blockCollectionFactory->method('create')->willReturn($collection);
+        $this->blockFactory->method('create')->willReturn($newBlock);
 
         $newBlock->expects($this->once())->method('setIdentifier')->with('my-block');
         $this->blockRepository->expects($this->once())->method('save')->with($newBlock);
@@ -108,7 +118,7 @@ class BlocksTest extends TestCase
         $existing = $this->givenBlockMock(['title' => 'Old']);
         $collection = $this->givenCollection([$existing]);
 
-        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+        $this->blockCollectionFactory->method('create')->willReturn($collection);
 
         $this->blockRepository->expects($this->never())->method('save');
 
@@ -127,7 +137,7 @@ class BlocksTest extends TestCase
         $existing = $this->givenBlockMock(['title' => 'Old']);
         $collection = $this->givenCollection([$existing]);
 
-        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+        $this->blockCollectionFactory->method('create')->willReturn($collection);
 
         $existing->expects($this->atLeastOnce())->method('setData');
         $this->blockRepository->expects($this->once())->method('save')->with($existing);
@@ -147,10 +157,10 @@ class BlocksTest extends TestCase
         // the block's own stores must be in store_id, not only in `stores`.
         $existing = $this->givenBlockMock(['title' => 'Old']);
         $collection = $this->givenCollection([$existing]);
-        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
-        $store = $this->createMock(Store::class);
-        $store->method('getId')->willReturn(5);
-        $this->storeManager->method('load')->with('be', 'code')->willReturn($store);
+        $this->blockCollectionFactory->method('create')->willReturn($collection);
+        $this->storeResource->expects($this->atLeastOnce())->method('load')
+            ->with($this->storeManager, 'be', 'code');
+        $this->storeManager->method('getId')->willReturn(5);
 
         $existing->expects($this->once())->method('setStores')->with([5]);
         $existing->expects($this->once())->method('setStoreId')->with([5]);
@@ -165,7 +175,7 @@ class BlocksTest extends TestCase
     {
         $existing = $this->givenBlockMock(['title' => 'Old']);
         $collection = $this->givenCollection([$existing]);
-        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+        $this->blockCollectionFactory->method('create')->willReturn($collection);
 
         $existing->expects($this->once())->method('setStores')->with([Store::DEFAULT_STORE_ID]);
         $existing->expects($this->once())->method('setStoreId')->with([Store::DEFAULT_STORE_ID]);
@@ -183,7 +193,7 @@ class BlocksTest extends TestCase
         $existing = $this->givenBlockMock(['title' => 'Same']);
         $collection = $this->givenCollection([$existing]);
 
-        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+        $this->blockCollectionFactory->method('create')->willReturn($collection);
 
         $this->blockRepository->expects($this->never())->method('save');
 
@@ -211,12 +221,15 @@ class BlocksTest extends TestCase
             $this->filesystem,
             $this->escaper,
             $gate,
-            $this->objectManager
+            $this->objectManager,
+            $this->blockCollectionFactory,
+            $this->storeResource,
+            $this->directoryList
         );
 
         $existing = $this->givenBlockMock(['title' => 'Old']);
         $collection = $this->givenCollection([$existing]);
-        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+        $this->blockCollectionFactory->method('create')->willReturn($collection);
 
         $this->blockRepository->expects($this->once())->method('save')->with($existing);
 
@@ -231,10 +244,8 @@ class BlocksTest extends TestCase
     {
         $collection = $this->givenCollection([]);
         $newBlock = $this->givenBlockMock();
-        $this->blockFactory->method('create')->willReturnOnConsecutiveCalls(
-            $this->givenCollectionSource($collection),
-            $newBlock
-        );
+        $this->blockCollectionFactory->method('create')->willReturn($collection);
+        $this->blockFactory->method('create')->willReturn($newBlock);
 
         $this->blockRepository->expects($this->never())->method('save');
 
@@ -250,6 +261,7 @@ class BlocksTest extends TestCase
     {
         // No identifiers in the source -> nothing loaded, nothing saved, clean run.
         $this->blockFactory->expects($this->never())->method('create');
+        $this->blockCollectionFactory->expects($this->never())->method('create');
         $this->blockRepository->expects($this->never())->method('save');
 
         $result = $this->execute([]);
@@ -262,10 +274,9 @@ class BlocksTest extends TestCase
 
     public function testExportAllWritesContentToSourceFile(): void
     {
-        $block = $this->getMockBuilder(Block::class)
+        $block = $this->getMockBuilder(BlockStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getIdentifier', 'getTitle', 'getContent'])
-            ->addMethods(['getIsActive', 'getStoreId'])
+            ->onlyMethods(['getIdentifier', 'getTitle', 'getContent', 'getIsActive', 'getStoreId'])
             ->getMock();
         $block->method('getIdentifier')->willReturn('footer-links');
         $block->method('getTitle')->willReturn('Footer Links');
@@ -274,7 +285,7 @@ class BlocksTest extends TestCase
         $block->method('getStoreId')->willReturn([0]); // default scope -> no stores key
 
         $collection = $this->givenIterableCollection([$block]);
-        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+        $this->blockCollectionFactory->method('create')->willReturn($collection);
 
         // Full export + dry-run: content is referenced via `source:` (written to an
         // external .html file), never inlined; dry-run keeps the filesystem untouched.
@@ -290,13 +301,36 @@ class BlocksTest extends TestCase
         $this->assertArrayNotHasKey('stores', $out['footer-links']['block'][0]);
     }
 
+    public function testExportAllResolvesStoreIdsThroughTheStoreResource(): void
+    {
+        $block = $this->getMockBuilder(BlockStub::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['getIdentifier', 'getTitle', 'getContent', 'getIsActive', 'getStoreId'])
+            ->getMock();
+        $block->method('getIdentifier')->willReturn('footer-links');
+        $block->method('getTitle')->willReturn('Footer Links');
+        $block->method('getContent')->willReturn('<p>links</p>');
+        $block->method('getIsActive')->willReturn(1);
+        $block->method('getStoreId')->willReturn([0, 3]);
+        $this->blockCollectionFactory->method('create')->willReturn($this->givenIterableCollection([$block]));
+
+        // Store id 0 is the default scope and is never loaded; id 3 is loaded by the resource model.
+        $this->storeResource->expects($this->once())->method('load')->with($this->storeManager, 3);
+        $this->storeManager->method('getId')->willReturn(3);
+        $this->storeManager->method('getCode')->willReturn('lv');
+
+        $out = $this->component->export(new ExportContext([], true, null, true));
+
+        $this->assertSame(['lv'], $out['footer-links']['block'][0]['stores']);
+    }
+
     public function testExportAllSkipsBlockWhoseContentContainsPhp(): void
     {
         // Source files are run as PHP templates, so DB content with a PHP tag must
         // never be written into one: an admin edit would become code on the next run.
         $block = $this->givenExportBlock('footer-links', '<p>links</p><?php echo `id`; ?>');
         $collection = $this->givenIterableCollection([$block]);
-        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+        $this->blockCollectionFactory->method('create')->willReturn($collection);
 
         $this->log->expects($this->atLeastOnce())->method('logError');
 
@@ -309,7 +343,7 @@ class BlocksTest extends TestCase
     {
         $block = $this->givenExportBlock('../../../../../pub/escaped', '<p>x</p>');
         $collection = $this->givenIterableCollection([$block]);
-        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+        $this->blockCollectionFactory->method('create')->willReturn($collection);
 
         $this->log->expects($this->atLeastOnce())->method('logError');
 
@@ -322,7 +356,7 @@ class BlocksTest extends TestCase
     {
         $existing = $this->givenRefreshBlock('<?= `id` ?>');
         $collection = $this->givenCollection([$existing]);
-        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+        $this->blockCollectionFactory->method('create')->willReturn($collection);
 
         $this->log->expects($this->atLeastOnce())->method('logError');
 
@@ -344,14 +378,14 @@ class BlocksTest extends TestCase
         // A source that is a PHP template holds code, not the rendered DB content;
         // writing the DB content over it would destroy the template.
         $dir = 'var/configurator-test-' . uniqid();
-        $template = BP . '/' . $dir . '/tpl-block.phtml';
+        $template = $this->root . '/' . $dir . '/tpl-block.phtml';
         mkdir(dirname($template), 0777, true);
         file_put_contents($template, '<?= $escaper->escapeHtml("hi") ?>');
 
         try {
             $existing = $this->givenRefreshBlock('hi');
             $collection = $this->givenCollection([$existing]);
-            $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+            $this->blockCollectionFactory->method('create')->willReturn($collection);
 
             $this->log->expects($this->atLeastOnce())->method('logError');
 
@@ -370,7 +404,7 @@ class BlocksTest extends TestCase
     {
         $block = $this->givenExportBlock('footer-links', '<?php echo `id`; ?>');
         $collection = $this->givenIterableCollection([$block]);
-        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+        $this->blockCollectionFactory->method('create')->willReturn($collection);
 
         $context = new ExportContext([], true, null, true);
         $this->component->export($context);
@@ -382,7 +416,7 @@ class BlocksTest extends TestCase
     {
         $outside = sys_get_temp_dir() . '/configurator-outside-' . uniqid();
         mkdir($outside);
-        $contentDir = BP . '/app/etc/configurator/Blocks/content';
+        $contentDir = $this->root . '/app/etc/configurator/Blocks/content';
         $createdDir = !is_dir($contentDir);
         if ($createdDir) {
             mkdir($contentDir, 0777, true);
@@ -393,7 +427,7 @@ class BlocksTest extends TestCase
         try {
             $block = $this->givenExportBlock(basename($link) . '/footer', '<p>x</p>');
             $collection = $this->givenIterableCollection([$block]);
-            $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+            $this->blockCollectionFactory->method('create')->willReturn($collection);
 
             $context = new ExportContext([], true, null, false);
             $out = $this->component->export($context);
@@ -402,7 +436,9 @@ class BlocksTest extends TestCase
             $this->assertNotEmpty($context->getErrors());
             $this->assertFileDoesNotExist($outside . '/footer.html');
         } finally {
-            @unlink($outside . '/footer.html');
+            if (file_exists($outside . '/footer.html')) {
+                unlink($outside . '/footer.html');
+            }
             unlink($link);
             rmdir($outside);
             if ($createdDir) {
@@ -415,13 +451,13 @@ class BlocksTest extends TestCase
     {
         $outside = sys_get_temp_dir() . '/configurator-outside-' . uniqid() . '.php';
         $dir = 'var/configurator-test-' . uniqid();
-        mkdir(BP . '/' . $dir, 0777, true);
-        symlink($outside, BP . '/' . $dir . '/tpl-block.html');
+        mkdir($this->root . '/' . $dir, 0777, true);
+        symlink($outside, $this->root . '/' . $dir . '/tpl-block.html');
 
         try {
             $existing = $this->givenRefreshBlock('<p>from db</p>');
             $collection = $this->givenCollection([$existing]);
-            $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+            $this->blockCollectionFactory->method('create')->willReturn($collection);
 
             $context = new ExportContext(['tpl-block' => ['block' => [['source' => $dir . '/tpl-block.html']]]], false);
             $this->component->export($context);
@@ -429,9 +465,11 @@ class BlocksTest extends TestCase
             $this->assertNotEmpty($context->getErrors());
             $this->assertFileDoesNotExist($outside);
         } finally {
-            @unlink($outside);
-            unlink(BP . '/' . $dir . '/tpl-block.html');
-            rmdir(BP . '/' . $dir);
+            if (file_exists($outside)) {
+                unlink($outside);
+            }
+            unlink($this->root . '/' . $dir . '/tpl-block.html');
+            rmdir($this->root . '/' . $dir);
         }
     }
 
@@ -439,10 +477,9 @@ class BlocksTest extends TestCase
     {
         // Refresh mode reads only the tracked identifier, re-pulling DB fields and
         // preserving structural keys (e.g. version) on the entry.
-        $existing = $this->getMockBuilder(Block::class)
+        $existing = $this->getMockBuilder(BlockStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getTitle', 'getContent'])
-            ->addMethods(['getIsActive', 'getStoreId'])
+            ->onlyMethods(['getTitle', 'getContent', 'getIsActive', 'getStoreId'])
             ->getMock();
         $existing->method('getTitle')->willReturn('Refreshed Title');
         $existing->method('getContent')->willReturn('Refreshed content');
@@ -450,7 +487,7 @@ class BlocksTest extends TestCase
         $existing->method('getStoreId')->willReturn([0]);
 
         $collection = $this->givenCollection([$existing]);
-        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+        $this->blockCollectionFactory->method('create')->willReturn($collection);
 
         $tracked = [
             'my-block' => ['block' => [['title' => 'Stale', 'content' => 'old', 'version' => 5]]],
@@ -472,10 +509,9 @@ class BlocksTest extends TestCase
         // A tracked entry using a `source` template gets the DB content written
         // to that file (not inlined) and the entry keeps the `source` key without
         // a `content` key.
-        $existing = $this->getMockBuilder(Block::class)
+        $existing = $this->getMockBuilder(BlockStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getTitle', 'getContent'])
-            ->addMethods(['getIsActive', 'getStoreId'])
+            ->onlyMethods(['getTitle', 'getContent', 'getIsActive', 'getStoreId'])
             ->getMock();
         $existing->method('getTitle')->willReturn('Tpl Title');
         $existing->method('getContent')->willReturn('templated content');
@@ -483,7 +519,7 @@ class BlocksTest extends TestCase
         $existing->method('getStoreId')->willReturn([0]);
 
         $collection = $this->givenCollection([$existing]);
-        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+        $this->blockCollectionFactory->method('create')->willReturn($collection);
 
         $tracked = [
             'tpl-block' => ['block' => [['source' => 'app/blocks/tpl-block.phtml']]],
@@ -502,7 +538,7 @@ class BlocksTest extends TestCase
     {
         // No matching DB block -> the tracked definition is returned unchanged.
         $empty = $this->givenCollection([]);
-        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($empty));
+        $this->blockCollectionFactory->method('create')->willReturn($empty);
 
         $tracked = [
             'gone' => ['block' => [['title' => 'Stays', 'content' => 'as-is']]],
@@ -519,7 +555,7 @@ class BlocksTest extends TestCase
         // going through the create/update path.
         $existing = $this->givenBlockMock(['title' => 'Old']);
         $collection = $this->givenCollection([$existing]);
-        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+        $this->blockCollectionFactory->method('create')->willReturn($collection);
 
         $this->blockRepository->expects($this->never())->method('save');
         $this->blockRepository->expects($this->once())->method('deleteById')->with(1);
@@ -537,7 +573,7 @@ class BlocksTest extends TestCase
     {
         // `remove: true` on a block that does not exist is idempotent: skip, no delete.
         $collection = $this->givenCollection([]);
-        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+        $this->blockCollectionFactory->method('create')->willReturn($collection);
 
         $this->blockRepository->expects($this->never())->method('deleteById');
         $this->blockRepository->expects($this->never())->method('save');
@@ -556,7 +592,7 @@ class BlocksTest extends TestCase
         // Dry-run records the removal intent but performs no delete.
         $existing = $this->givenBlockMock(['title' => 'Old']);
         $collection = $this->givenCollection([$existing]);
-        $this->blockFactory->method('create')->willReturn($this->givenCollectionSource($collection));
+        $this->blockCollectionFactory->method('create')->willReturn($collection);
 
         $this->blockRepository->expects($this->never())->method('deleteById');
 
@@ -595,10 +631,9 @@ class BlocksTest extends TestCase
      */
     private function givenBlockMock(array $data = []): Block&MockObject
     {
-        $block = $this->getMockBuilder(Block::class)
+        $block = $this->getMockBuilder(BlockStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getData', 'getId', 'setData', 'setIdentifier', 'unsetData'])
-            ->addMethods(['setStoreId', 'setStores'])
+            ->onlyMethods(['getData', 'getId', 'setData', 'setIdentifier', 'unsetData', 'setStoreId', 'setStores'])
             ->getMock();
         $block->method('getData')->willReturnCallback(
             static fn (string $key = '') => $data[$key] ?? null
@@ -621,10 +656,9 @@ class BlocksTest extends TestCase
      */
     private function givenExportBlock(string $identifier, string $content): Block&MockObject
     {
-        $block = $this->getMockBuilder(Block::class)
+        $block = $this->getMockBuilder(BlockStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getIdentifier', 'getTitle', 'getContent'])
-            ->addMethods(['getIsActive', 'getStoreId'])
+            ->onlyMethods(['getIdentifier', 'getTitle', 'getContent', 'getIsActive', 'getStoreId'])
             ->getMock();
         $block->method('getIdentifier')->willReturn($identifier);
         $block->method('getTitle')->willReturn('Title');
@@ -637,10 +671,9 @@ class BlocksTest extends TestCase
 
     private function givenRefreshBlock(string $content): Block&MockObject
     {
-        $block = $this->getMockBuilder(Block::class)
+        $block = $this->getMockBuilder(BlockStub::class)
             ->disableOriginalConstructor()
-            ->onlyMethods(['getTitle', 'getContent'])
-            ->addMethods(['getIsActive', 'getStoreId'])
+            ->onlyMethods(['getTitle', 'getContent', 'getIsActive', 'getStoreId'])
             ->getMock();
         $block->method('getTitle')->willReturn('From DB');
         $block->method('getContent')->willReturn($content);
@@ -673,18 +706,5 @@ class BlocksTest extends TestCase
         $collection->method('getIterator')->willReturn(new \ArrayIterator($items));
 
         return $collection;
-    }
-
-    /**
-     * A Block mock whose getCollection() yields the supplied collection — this is
-     * what blockFactory->create() returns when the component only needs a
-     * collection handle.
-     */
-    private function givenCollectionSource(Collection&MockObject $collection): Block&MockObject
-    {
-        $source = $this->createMock(Block::class);
-        $source->method('getCollection')->willReturn($collection);
-
-        return $source;
     }
 }

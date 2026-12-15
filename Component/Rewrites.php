@@ -23,6 +23,8 @@ use Magebit\Configurator\Model\Reconciliation\ReconciliationRequest;
 use Magento\UrlRewrite\Model\UrlRewriteFactory;
 use Magento\UrlRewrite\Model\UrlPersistInterface;
 use Magento\UrlRewrite\Model\ResourceModel\UrlRewrite as UrlRewriteResource;
+use Magento\UrlRewrite\Model\ResourceModel\UrlRewriteCollectionFactory;
+use Magento\UrlRewrite\Model\UrlRewrite;
 
 /**
  * @SuppressWarnings(PHPMD.ShortVariable)
@@ -31,6 +33,11 @@ class Rewrites implements ComponentInterface, ExportableComponentInterface
 {
     private const ALIAS = 'rewrites';
     private const DESCRIPTION = 'Component to create URL Store Rewrites';
+
+    /**
+     * The entity type Magento's admin form gives a rewrite that belongs to no catalog or CMS entity.
+     */
+    private const ENTITY_TYPE_CUSTOM = 'custom';
 
     const THE_ROW_DATA_IS_NOT_VALID_MESSAGE = "The row data is not valid.";
     const URL_REWRITES_COMPLETE_MESSAGE = 'URL Rewrites Complete';
@@ -49,7 +56,8 @@ class Rewrites implements ComponentInterface, ExportableComponentInterface
         private readonly UrlRewriteFactory $urlRewriteFactory,
         private readonly UrlRewriteResource $urlRewriteResource,
         private readonly LoggerInterface $log,
-        private readonly ReconciliationGate $gate
+        private readonly ReconciliationGate $gate,
+        private readonly UrlRewriteCollectionFactory $urlRewriteCollectionFactory
     ) {
     }
 
@@ -146,18 +154,17 @@ class Rewrites implements ComponentInterface, ExportableComponentInterface
         bool $dryRun,
         ComponentResult $result
     ): void {
-        $rewrite = $this->urlRewriteFactory->create();
         $successMessage = 'URL Rewrite: "%s" created';
         $isUpdate = false;
-        $collection = $rewrite->getCollection()
+        $stored = $this->urlRewriteCollectionFactory->create()
             ->addFieldToFilter(self::REQUEST_PATH_KEY, $rewriteArray[self::REQUEST_PATH_CSV_KEY])
-            ->addFieldToFilter('store_id', $rewriteArray[self::STORE_ID_CSV_KEY]);
-        $rewriteCount = $collection->getSize();
+            ->addFieldToFilter('store_id', $rewriteArray[self::STORE_ID_CSV_KEY])
+            ->getFirstItem();
+        $existing = $stored->getId() ? $stored : null;
 
         // Explicit removal: a `remove: true` row deletes the rewrite if it exists,
         // in either mode. Idempotent — a rewrite already absent is skipped.
         if (!empty($rewriteArray[self::REMOVE_CSV_KEY])) {
-            $existing = $rewriteCount > 0 ? $collection->getFirstItem() : null;
             $this->removeRewrite(
                 $rewriteArray[self::REQUEST_PATH_CSV_KEY],
                 $existing,
@@ -175,24 +182,31 @@ class Rewrites implements ComponentInterface, ExportableComponentInterface
             self::ALIAS,
             $rewriteArray[self::REQUEST_PATH_CSV_KEY] . '_' . $rewriteArray[self::STORE_ID_CSV_KEY],
             $mode,
-            $rewriteCount > 0,
-            $version
+            $existing !== null,
+            $version,
+            $existing !== null ? $this->isUnchanged($existing, $rewriteArray) : null
         );
 
         if ($this->gate->decide($request)->isSkip()) {
             $this->log->logComment(
-                sprintf('URL Rewrite "%s" exists, skipped (create mode)', $rewriteArray[self::REQUEST_PATH_CSV_KEY])
+                sprintf(
+                    $request->unchanged === true
+                        ? 'URL Rewrite "%s" is unchanged, skipped'
+                        : 'URL Rewrite "%s" exists, skipped (create mode)',
+                    $rewriteArray[self::REQUEST_PATH_CSV_KEY]
+                )
             );
+            // An unchanged rewrite already matches a newer declared version; persist it so
+            // a later manual edit isn't mistaken for a stale entity and overwritten.
+            if ($request->unchanged === true && $this->gate->isNewVersion($request)) {
+                $this->gate->commitVersion($request, $dryRun);
+            }
             $result->recordSkipped();
             return;
         }
 
-        if ($rewriteCount > 0) {
-            $rewrite = $rewrite->getCollection()
-                ->addFieldToFilter(self::REQUEST_PATH_KEY, $rewriteArray[self::REQUEST_PATH_CSV_KEY])
-                ->addFieldToFilter('store_id', $rewriteArray[self::STORE_ID_CSV_KEY])
-                ->getFirstItem();
-
+        $rewrite = $existing ?? $this->urlRewriteFactory->create();
+        if ($existing !== null) {
             $successMessage = 'URL Rewrite: "%s" already exists, rewrite updated';
             $isUpdate = true;
         }
@@ -216,6 +230,11 @@ class Rewrites implements ComponentInterface, ExportableComponentInterface
             ->setTargetPath($rewriteArray[self::TARGET_PATH_CSV_KEY])
             ->setRedirectType($rewriteArray[self::REDIRECT_TYPE_CSV_KEY]) //301 or 302
             ->setDescription($rewriteArray[self::DESCRIPTION_CSV_KEY]);
+        // Without an entity type UrlRewrite::cleanEntitiesCache() passes null to
+        // cleanCacheForEntity() and throws. Keep any type the rewrite already has.
+        if ((string) $rewrite->getEntityType() === '') {
+            $rewrite->setEntityType(self::ENTITY_TYPE_CUSTOM);
+        }
         $this->urlRewriteResource->save($rewrite);
 
         $this->log->logInfo(
@@ -224,6 +243,22 @@ class Rewrites implements ComponentInterface, ExportableComponentInterface
 
         $isUpdate ? $result->recordUpdated() : $result->recordCreated();
         $this->gate->commitVersion($request, false);
+    }
+
+    /**
+     * Whether the stored rewrite already matches the CSV row. A rewrite without an
+     * entity type never counts as unchanged, so the next save gives it one.
+     *
+     * @param UrlRewrite $existing
+     * @param array $row
+     * @return bool
+     */
+    private function isUnchanged(UrlRewrite $existing, array $row): bool
+    {
+        return (string) $existing->getEntityType() !== ''
+            && (string) $existing->getTargetPath() === (string) ($row[self::TARGET_PATH_CSV_KEY] ?? '')
+            && (string) $existing->getRedirectType() === (string) ($row[self::REDIRECT_TYPE_CSV_KEY] ?? '')
+            && (string) $existing->getDescription() === (string) ($row[self::DESCRIPTION_CSV_KEY] ?? '');
     }
 
     /**
@@ -406,7 +441,7 @@ class Rewrites implements ComponentInterface, ExportableComponentInterface
      */
     private function exportAll(?string $filter): array
     {
-        $collection = $this->urlRewriteFactory->create()->getCollection()
+        $collection = $this->urlRewriteCollectionFactory->create()
             ->addFieldToFilter('is_autogenerated', 0);
 
         if ($filter !== null && $filter !== '') {
@@ -430,7 +465,7 @@ class Rewrites implements ComponentInterface, ExportableComponentInterface
      */
     private function loadRewrite(string $requestPath, string $storeId)
     {
-        $collection = $this->urlRewriteFactory->create()->getCollection()
+        $collection = $this->urlRewriteCollectionFactory->create()
             ->addFieldToFilter('is_autogenerated', 0)
             ->addFieldToFilter(self::REQUEST_PATH_KEY, $requestPath)
             ->addFieldToFilter('store_id', $storeId);

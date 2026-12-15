@@ -22,34 +22,34 @@ use Magento\Catalog\Model\Category;
 use Magento\Catalog\Model\CategoryFactory;
 use Magento\Catalog\Model\ResourceModel\Category as CategoryResource;
 use Magento\Catalog\Model\ResourceModel\Category\Collection as CategoryCollection;
+use Magento\Catalog\Model\ResourceModel\Category\CollectionFactory as CategoryCollectionFactory;
 use Magento\Cms\Model\BlockFactory;
 use Magento\Cms\Model\ResourceModel\Block as BlockResource;
 use Magento\Eav\Model\Entity\Type as EntityType;
 use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Store\Model\Group;
-use Magento\Store\Model\GroupFactory;
 use Magento\Store\Model\ResourceModel\Group\Collection as GroupCollection;
+use Magento\Store\Model\ResourceModel\Group\CollectionFactory as GroupCollectionFactory;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
 class CategoriesTest extends TestCase
 {
     private CategoryFactory&MockObject $categoryFactory;
-    private GroupFactory&MockObject $groupFactory;
     private DirectoryList&MockObject $dirList;
     private LoggerInterface&MockObject $log;
     private BlockFactory&MockObject $blockFactory;
     private BlockResource&MockObject $blockResource;
     private CategoryResource&MockObject $categoryResource;
+    private CategoryCollectionFactory&MockObject $categoryCollectionFactory;
+    private GroupCollectionFactory&MockObject $groupCollectionFactory;
+    /** @var CategoryCollection[] collections the category collection factory hands out, in order */
+    private array $categoryCollections = [];
     private Categories $component;
 
     protected function setUp(): void
     {
         $this->categoryFactory = $this->getMockBuilder(CategoryFactory::class)
-            ->disableOriginalConstructor()
-            ->onlyMethods(['create'])
-            ->getMock();
-        $this->groupFactory = $this->getMockBuilder(GroupFactory::class)
             ->disableOriginalConstructor()
             ->onlyMethods(['create'])
             ->getMock();
@@ -61,6 +61,20 @@ class CategoriesTest extends TestCase
             ->getMock();
         $this->blockResource = $this->createMock(BlockResource::class);
         $this->categoryResource = $this->createMock(CategoryResource::class);
+        $entityType = $this->createMock(EntityType::class);
+        $entityType->method('getDefaultAttributeSetId')->willReturn(3);
+        $this->categoryResource->method('getEntityType')->willReturn($entityType);
+        $this->categoryCollectionFactory = $this->getMockBuilder(CategoryCollectionFactory::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['create'])
+            ->getMock();
+        $this->categoryCollectionFactory->method('create')->willReturnCallback(
+            fn () => array_shift($this->categoryCollections)
+        );
+        $this->groupCollectionFactory = $this->getMockBuilder(GroupCollectionFactory::class)
+            ->disableOriginalConstructor()
+            ->onlyMethods(['create'])
+            ->getMock();
 
         $versionManagement = $this->createMock(VersionManagementInterface::class);
         $versionManagement->method('isNewVersion')->willReturn(false);
@@ -68,13 +82,14 @@ class CategoriesTest extends TestCase
 
         $this->component = new Categories(
             $this->categoryFactory,
-            $this->groupFactory,
             $this->dirList,
             $this->log,
             $this->blockFactory,
             $this->blockResource,
             $this->categoryResource,
-            $gate
+            $gate,
+            $this->categoryCollectionFactory,
+            $this->groupCollectionFactory
         );
     }
 
@@ -113,10 +128,8 @@ class CategoriesTest extends TestCase
         $newCategory = $this->givenNewCategory();
         $this->givenChildLookupReturns($newCategory);
 
-        $this->categoryFactory->method('create')->willReturnOnConsecutiveCalls(
-            $root,        // getDefaultCategory loads the root
-            $newCategory  // createOrUpdateCategory looks up the child to create
-        );
+        $this->categoryFactory->method('create')->willReturn($root);
+        $this->categoryResource->expects($this->once())->method('load')->with($root, 2);
 
         $this->categoryResource->expects($this->once())->method('save')->with($newCategory);
 
@@ -140,7 +153,7 @@ class CategoriesTest extends TestCase
         $existing = $this->givenExistingCategory(55);
         $this->givenChildLookupReturns($existing);
 
-        $this->categoryFactory->method('create')->willReturnOnConsecutiveCalls($root, $existing);
+        $this->categoryFactory->method('create')->willReturn($root);
 
         $this->categoryResource->expects($this->never())->method('save');
 
@@ -162,7 +175,7 @@ class CategoriesTest extends TestCase
         $existing = $this->givenExistingCategory(55);
         $this->givenChildLookupReturns($existing);
 
-        $this->categoryFactory->method('create')->willReturnOnConsecutiveCalls($root, $existing);
+        $this->categoryFactory->method('create')->willReturn($root);
 
         $this->categoryResource->expects($this->once())->method('save')->with($existing);
 
@@ -195,7 +208,7 @@ class CategoriesTest extends TestCase
         );
         $this->givenChildLookupReturns($existing);
 
-        $this->categoryFactory->method('create')->willReturnOnConsecutiveCalls($root, $existing);
+        $this->categoryFactory->method('create')->willReturn($root);
 
         // Unchanged -> the gate skips and the resource model is never touched, so
         // no URL rewrite regeneration can occur.
@@ -216,6 +229,33 @@ class CategoriesTest extends TestCase
         $this->assertSame(1, $result->getSkipped());
     }
 
+    public function testLocalImageResolvesAgainstTheMagentoRoot(): void
+    {
+        $this->givenStoreGroup(1, 2);
+        $this->categoryFactory->method('create')->willReturn($this->givenRootCategory(2));
+        $this->givenChildLookupReturns($this->givenNewCategory());
+        $this->dirList->method('getPath')->with('media')->willReturn('/configurator-media');
+        $this->dirList->method('getRoot')->willReturn('/configurator-root');
+
+        $errors = [];
+        $this->log->method('logError')->willReturnCallback(
+            static function (string $message) use (&$errors): void {
+                $errors[] = $message;
+            }
+        );
+
+        $this->execute([
+            'categories' => [
+                [
+                    'store_group' => 'Main Website Store',
+                    'categories' => [['name' => 'Shirts', 'image' => 'media/import/shirts.jpg']],
+                ],
+            ],
+        ], true);
+
+        $this->assertContains('Failed to find image: /configurator-root/media/import/shirts.jpg', $errors);
+    }
+
     public function testDryRunDoesNotPersist(): void
     {
         $this->givenStoreGroup(1, 2);
@@ -224,7 +264,7 @@ class CategoriesTest extends TestCase
         $newCategory = $this->givenNewCategory();
         $this->givenChildLookupReturns($newCategory);
 
-        $this->categoryFactory->method('create')->willReturnOnConsecutiveCalls($root, $newCategory);
+        $this->categoryFactory->method('create')->willReturn($root);
 
         // Dry-run records the intent but never touches the resource model.
         $this->categoryResource->expects($this->never())->method('save');
@@ -251,8 +291,8 @@ class CategoriesTest extends TestCase
         $child = $this->givenNewCategory();
         $this->givenChildLookupReturns($child);
 
-        // create() calls: root load, parent ("Shirts") lookup, child ("Polo Shirts") lookup.
-        $this->categoryFactory->method('create')->willReturnOnConsecutiveCalls($root, $parent, $child);
+        // Lookups run in order: parent ("Shirts"), then child ("Polo Shirts").
+        $this->categoryFactory->method('create')->willReturn($root);
 
         $this->categoryResource->expects($this->exactly(2))->method('save');
 
@@ -283,7 +323,7 @@ class CategoriesTest extends TestCase
         $existing = $this->givenExistingCategory(55);
         $this->givenChildLookupReturns($existing);
 
-        $this->categoryFactory->method('create')->willReturnOnConsecutiveCalls($root, $existing);
+        $this->categoryFactory->method('create')->willReturn($root);
 
         // remove: true -> delete once, never save.
         $this->categoryResource->expects($this->once())->method('delete')->with($existing);
@@ -310,7 +350,7 @@ class CategoriesTest extends TestCase
         $newCategory = $this->givenNewCategory();
         $this->givenChildLookupReturns($newCategory);
 
-        $this->categoryFactory->method('create')->willReturnOnConsecutiveCalls($root, $newCategory);
+        $this->categoryFactory->method('create')->willReturn($root);
 
         // Absent entity -> no delete, no save.
         $this->categoryResource->expects($this->never())->method('delete');
@@ -335,7 +375,7 @@ class CategoriesTest extends TestCase
         $existing = $this->givenExistingCategory(55);
         $this->givenChildLookupReturns($existing);
 
-        $this->categoryFactory->method('create')->willReturnOnConsecutiveCalls($root, $existing);
+        $this->categoryFactory->method('create')->willReturn($root);
 
         // Dry-run records the intent but never deletes.
         $this->categoryResource->expects($this->never())->method('delete');
@@ -365,9 +405,7 @@ class CategoriesTest extends TestCase
         // Full export also iterates the group collection directly.
         $groupCollection->method('getIterator')->willReturn(new \ArrayIterator([$group]));
 
-        $groupModel = $this->createMock(Group::class);
-        $groupModel->method('getCollection')->willReturn($groupCollection);
-        $this->groupFactory->method('create')->willReturn($groupModel);
+        $this->groupCollectionFactory->method('create')->willReturn($groupCollection);
 
         // Root category (id 2) with a single child "Shirts" (id 10), no grandchildren.
         $root = $this->createMock(Category::class);
@@ -380,16 +418,15 @@ class CategoriesTest extends TestCase
             static fn (string $field) => ['is_active' => '1', 'url_key' => 'shirts'][$field] ?? null
         );
 
-        $rootChildrenCollection = $this->givenChildrenCollection([$shirts]);
-        $shirtsChildrenCollection = $this->givenChildrenCollection([]);
+        // exportChildren reads the root's children, then the shirts child's children.
+        $this->categoryCollections = [
+            $this->givenChildrenCollection([$shirts]),
+            $this->givenChildrenCollection([]),
+        ];
 
-        $root->method('getCollection')->willReturn($rootChildrenCollection);
-        $shirts->method('getCollection')->willReturn($shirtsChildrenCollection);
-
-        // create() calls: getDefaultCategory loads root, then exportChildren for root,
-        // then exportChildren for the shirts child.
-        $this->categoryFactory->method('create')->willReturnOnConsecutiveCalls($root, $root, $shirts);
-        $root->method('load')->willReturnSelf();
+        // getDefaultCategory loads the root through the resource model.
+        $this->categoryFactory->method('create')->willReturn($root);
+        $this->categoryResource->expects($this->once())->method('load')->with($root, 2);
 
         $result = $this->component->export(new ExportContext([], true));
 
@@ -429,13 +466,10 @@ class CategoriesTest extends TestCase
         $groupCollection->method('getSize')->willReturn(1);
         $groupCollection->method('getFirstItem')->willReturn($group);
 
-        $groupModel = $this->createMock(Group::class);
-        $groupModel->method('getCollection')->willReturn($groupCollection);
-        $this->groupFactory->method('create')->willReturn($groupModel);
+        $this->groupCollectionFactory->method('create')->willReturn($groupCollection);
 
         $root = $this->createMock(Category::class);
         $root->method('getId')->willReturn(2);
-        $root->method('load')->willReturnSelf();
 
         // findChildByName locates "Shirts" -> id 10.
         $shirtsLookup = $this->createMock(Category::class);
@@ -445,7 +479,6 @@ class CategoriesTest extends TestCase
         $findCollection->method('addFieldToFilter')->willReturnSelf();
         $findCollection->method('setPageSize')->willReturnSelf();
         $findCollection->method('getFirstItem')->willReturn($shirtsLookup);
-        $root->method('getCollection')->willReturn($findCollection);
 
         // The loaded "Shirts" category with its current admin fields and no children.
         $shirts = $this->createMock(Category::class);
@@ -454,12 +487,12 @@ class CategoriesTest extends TestCase
         $shirts->method('getData')->willReturnCallback(
             static fn (string $field) => $field === 'is_active' ? '1' : null
         );
-        $shirts->method('load')->willReturnSelf();
-        $shirts->method('getCollection')->willReturn($this->givenChildrenCollection([]));
+        // Collections: findChildByName, then exportChildren for shirts.
+        $this->categoryCollections = [$findCollection, $this->givenChildrenCollection([])];
 
-        // create() calls: getDefaultCategory root, findChildByName root, load shirts,
-        // exportChildren for shirts.
-        $this->categoryFactory->method('create')->willReturnOnConsecutiveCalls($root, $root, $shirts, $shirts);
+        // Models loaded through the resource model: the root, then "Shirts".
+        $this->categoryFactory->method('create')->willReturnOnConsecutiveCalls($root, $shirts);
+        $this->categoryResource->expects($this->exactly(2))->method('load');
 
         $result = $this->component->export(new ExportContext($existing, false));
 
@@ -497,20 +530,17 @@ class CategoriesTest extends TestCase
         $collection->method('getSize')->willReturn($size);
         $collection->method('getFirstItem')->willReturn($group);
 
-        $groupModel = $this->createMock(Group::class);
-        $groupModel->method('getCollection')->willReturn($collection);
-        $this->groupFactory->method('create')->willReturn($groupModel);
+        $this->groupCollectionFactory->method('create')->willReturn($collection);
     }
 
     /**
-     * The root category returned by getDefaultCategory()->load().
+     * The root category getDefaultCategory() loads.
      */
     private function givenRootCategory(int $id): Category&MockObject
     {
         $root = $this->createMock(Category::class);
         $root->method('getId')->willReturn($id);
         $root->method('getPath')->willReturn('1/' . $id);
-        $root->method('load')->willReturnSelf();
 
         return $root;
     }
@@ -532,8 +562,7 @@ class CategoriesTest extends TestCase
     }
 
     /**
-     * Build a category mock that can absorb every setter the writer path calls,
-     * including the getResource()->getEntityType()->getDefaultAttributeSetId() chain.
+     * Build a category mock that can absorb every setter the writer path calls.
      */
     private function makeWritableCategory(?int $id): Category&MockObject
     {
@@ -545,17 +574,11 @@ class CategoriesTest extends TestCase
         $category->method('getStoreId')->willReturn(0);
         $category->method('setData')->willReturnSelf();
 
-        $entityType = $this->createMock(EntityType::class);
-        $entityType->method('getDefaultAttributeSetId')->willReturn(3);
-        $resource = $this->createMock(CategoryResource::class);
-        $resource->method('getEntityType')->willReturn($entityType);
-        $category->method('getResource')->willReturn($resource);
-
         return $category;
     }
 
     /**
-     * Wire the child-lookup collection so getFirstItem() yields the given category.
+     * Queue a child-lookup collection whose getFirstItem() yields the given category.
      */
     private function givenChildLookupReturns(Category&MockObject $category): void
     {
@@ -564,7 +587,7 @@ class CategoriesTest extends TestCase
         $collection->method('addFieldToFilter')->willReturnSelf();
         $collection->method('setPageSize')->willReturnSelf();
         $collection->method('getFirstItem')->willReturn($category);
-        $category->method('getCollection')->willReturn($collection);
+        $this->categoryCollections[] = $collection;
     }
 
     /**

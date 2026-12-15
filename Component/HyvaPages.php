@@ -20,6 +20,7 @@ use Magebit\Configurator\Model\Export\ExportContext;
 use Magebit\Configurator\Model\Reconciliation\ReconciliationGate;
 use Magebit\Configurator\Model\Reconciliation\ReconciliationRequest;
 use Magento\Cms\Model\PageFactory as CmsPageFactory;
+use Magento\Cms\Model\ResourceModel\Page as PageResource;
 use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\Module\Manager as ModuleManager;
@@ -65,7 +66,8 @@ class HyvaPages implements ComponentInterface, ExportableComponentInterface
         private readonly ModuleManager $moduleManager,
         private readonly LoggerInterface $log,
         private readonly ReconciliationGate $gate,
-        private readonly ObjectManagerInterface $objectManager
+        private readonly ObjectManagerInterface $objectManager,
+        private readonly PageResource $pageResource
     ) {
     }
 
@@ -163,8 +165,7 @@ class HyvaPages implements ComponentInterface, ExportableComponentInterface
     private function findCmsPageId(string $identifier): ?int
     {
         $page = $this->cmsPageFactory->create();
-        // phpcs:ignore Magento2.Legacy.RestrictedCode
-        $page->load($identifier, 'identifier');
+        $this->pageResource->load($page, $identifier, 'identifier');
 
         return $page->getId() ? (int) $page->getId() : null;
     }

@@ -21,6 +21,7 @@ use Magebit\Configurator\Model\Reconciliation\ReconciliationGate;
 use Magento\Cms\Api\Data\PageInterfaceFactory;
 use Magento\Cms\Api\PageRepositoryInterface;
 use Magento\Cms\Model\Page;
+use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\DB\Select;
@@ -33,12 +34,7 @@ use Magento\Store\Model\App\Emulation;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Filesystem\Filesystem;
-
-// The component references the global BP base-dir constant (Magento bootstrap defines
-// it in a real app; define a stub here so source/path resolution does not fatal).
-if (!defined('BP')) {
-    define('BP', sys_get_temp_dir());
-}
+use Magebit\Configurator\Test\Unit\Double\PageStub;
 
 class PagesTest extends TestCase
 {
@@ -54,6 +50,8 @@ class PagesTest extends TestCase
     private Emulation&MockObject $emulation;
     private AdapterInterface&MockObject $connection;
     private VersionManagementInterface&MockObject $versionManagement;
+    private DirectoryList&MockObject $directoryList;
+    private string $root;
     private Pages $component;
 
     protected function setUp(): void
@@ -69,6 +67,10 @@ class PagesTest extends TestCase
         $this->escaper = $this->createMock(Escaper::class);
         $this->objectManager = $this->createMock(ObjectManagerInterface::class);
         $this->resourceConnection = $this->createMock(ResourceConnection::class);
+        // Source files resolve against the Magento root; point it at the temp dir.
+        $this->root = sys_get_temp_dir();
+        $this->directoryList = $this->createMock(DirectoryList::class);
+        $this->directoryList->method('getRoot')->willReturn($this->root);
         $this->metadataPool = $this->createMock(MetadataPool::class);
         $this->emulation = $this->createMock(Emulation::class);
 
@@ -106,7 +108,8 @@ class PagesTest extends TestCase
             $this->objectManager,
             $this->resourceConnection,
             $this->metadataPool,
-            $this->emulation
+            $this->emulation,
+            $this->directoryList
         );
     }
 
@@ -127,6 +130,22 @@ class PagesTest extends TestCase
         $this->assertTrue($result->isSuccessful());
         $this->assertSame(1, $result->getCreated());
         $this->assertSame(0, $result->getUpdated());
+    }
+
+    public function testSourceFileResolvesAgainstTheMagentoRoot(): void
+    {
+        $this->givenPageLookup(false);
+        $this->pageFactory->method('create')->willReturn($this->givenPageMock([], true));
+
+        // A missing source file stops the page before it is saved.
+        $this->filesystem->expects($this->once())->method('exists')
+            ->with($this->root . '/app/pages/about-us.html')
+            ->willReturn(false);
+        $this->pageRepository->expects($this->never())->method('save');
+
+        $this->execute([
+            'about-us' => ['page' => [['title' => 'About Us', 'source' => 'app/pages/about-us.html']]],
+        ]);
     }
 
     public function testCreateModeProtectsExistingPage(): void
@@ -197,10 +216,9 @@ class PagesTest extends TestCase
         // produced a phantom "Save page" on every run.
         $this->givenPageLookup(55);
 
-        $page = $this->getMockBuilder(Page::class)
+        $page = $this->getMockBuilder(PageStub::class)
             ->disableOriginalConstructor()
-            ->addMethods(['setStores'])
-            ->onlyMethods(['getData', 'getId', 'setData', 'setIdentifier', 'unsetData', 'hasDataChanges'])
+            ->onlyMethods(['setStores', 'getData', 'getId', 'setData', 'setIdentifier', 'unsetData', 'hasDataChanges'])
             ->getMock();
         $data = ['title' => 'Same', 'page_layout' => 'empty', 'is_active' => '1', 'store_id' => ['0']];
         $page->method('getData')->willReturnCallback(static fn (string $key = '') => $data[$key] ?? null);
@@ -239,7 +257,8 @@ class PagesTest extends TestCase
             $this->objectManager,
             $this->resourceConnection,
             $this->metadataPool,
-            $this->emulation
+            $this->emulation,
+            $this->directoryList
         );
 
         $this->givenPageLookup(55);
@@ -597,12 +616,11 @@ class PagesTest extends TestCase
      */
     private function givenPageMock(array $data, bool $hasChanges): Page&MockObject
     {
-        // setStores() is a Magento magic data-setter (not declared on Page), so it must
-        // be registered via addMethods(); the rest are real declared methods.
-        $page = $this->getMockBuilder(Page::class)
+        // setStores() is a Magento magic data-setter (not declared on Page), declared
+        // on PageStub; the rest are real declared methods.
+        $page = $this->getMockBuilder(PageStub::class)
             ->disableOriginalConstructor()
-            ->addMethods(['setStores'])
-            ->onlyMethods(['getData', 'getId', 'setData', 'setIdentifier', 'unsetData', 'hasDataChanges'])
+            ->onlyMethods(['setStores', 'getData', 'getId', 'setData', 'setIdentifier', 'unsetData', 'hasDataChanges'])
             ->getMock();
         $page->method('getData')->willReturnCallback(
             static fn (string $key = '') => $data[$key] ?? null
