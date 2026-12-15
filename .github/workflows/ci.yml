@@ -44,14 +44,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every supported Magento line on each PHP version it allows.
+        # Every supported Magento line, each on the newest PHP it allows.
         # "-latest" installs the newest patch of the line.
         include:
-          - { magento: '2.4.7-latest', php: '8.2' }
+          - { magento: '2.4.6-latest', php: '8.2' }
           - { magento: '2.4.7-latest', php: '8.3' }
-          - { magento: '2.4.8-latest', php: '8.3' }
           - { magento: '2.4.8-latest', php: '8.4' }
-          - { magento: '2.4.9-latest', php: '8.4' }
           - { magento: '2.4.9-latest', php: '8.5' }
     steps:
       - name: Checkout module
