@@ -37,37 +37,22 @@ jobs:
       - name: Lint PHP files
         run: find . -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 -P4 php -l
 
-  secrets:
-    name: Check Magento credentials
-    runs-on: ubuntu-latest
-    outputs:
-      available: ${{ steps.check.outputs.available }}
-    steps:
-      - name: Check repo.magento.com credentials
-        id: check
-        run: echo "available=${{ secrets.MAGENTO_AUTH_USER != '' && secrets.MAGENTO_AUTH_PASS != '' }}" >> "$GITHUB_OUTPUT"
-
   magento:
     name: Magento ${{ matrix.magento }} / PHP ${{ matrix.php }}
-    needs: [basic, secrets]
-    if: needs.secrets.outputs.available == 'true'
+    needs: [basic]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        # Every supported Magento line on each PHP version it allows.
+        # "-latest" installs the newest patch of the line.
         include:
-          - magento: '2.4.7-p10'
-            php: '8.2'
-          - magento: '2.4.7-p10'
-            php: '8.3'
-          - magento: '2.4.8-p5'
-            php: '8.3'
-          - magento: '2.4.8-p5'
-            php: '8.4'
-          - magento: '2.4.9'
-            php: '8.4'
-          - magento: '2.4.9'
-            php: '8.5'
+          - { magento: '2.4.7-latest', php: '8.2' }
+          - { magento: '2.4.7-latest', php: '8.3' }
+          - { magento: '2.4.8-latest', php: '8.3' }
+          - { magento: '2.4.8-latest', php: '8.4' }
+          - { magento: '2.4.9-latest', php: '8.4' }
+          - { magento: '2.4.9-latest', php: '8.5' }
     steps:
       - name: Checkout module
         uses: actions/checkout@v4
@@ -75,14 +60,14 @@ jobs:
       - name: Allow phpstan/extension-installer composer plugin
         run: composer config --global allow-plugins.phpstan/extension-installer true
 
+      # No access keys: the action installs Magento Open Source from the public
+      # Mage-OS mirror, so pull requests from forks run the same jobs.
       - name: Set up Magento project with module
         id: magento
         uses: magebitcom/setup-magento-module-action@v1
         with:
           magento-version: ${{ matrix.magento }}
           php-version: ${{ matrix.php }}
-          composer-auth-user: ${{ secrets.MAGENTO_AUTH_USER }}
-          composer-auth-pass: ${{ secrets.MAGENTO_AUTH_PASS }}
           extra-packages: >-
             phpstan/phpstan:^2.0
             bitexpert/phpstan-magento:^0.42
