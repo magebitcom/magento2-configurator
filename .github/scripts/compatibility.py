@@ -5,7 +5,7 @@ check   Fails when the lowest Magento line or the lowest PHP version of the matr
         the minimum in composer.json, or when composer.json sets an upper limit on either.
 render  Writes the README compatibility table and the Requirements range from the matrix
         and the result files the Magento jobs saved. A failed job shows "No"; a cancelled job
-        or a line with no result shows "Unknown".
+        or a line with no result keeps the row it had.
 
 Only the `magento` job matrix is read. The PHP list of the `basic` job is written by hand
 and is not compared.
@@ -113,25 +113,32 @@ def requirements_block(matrix):
     )
 
 
-def compatible_cell(result):
-    """A cancelled job or a missing result tested nothing, so it says neither Yes nor No."""
-    status = result.get("status")
-    if status == "success":
-        return "Yes"
-    if status == "failure":
-        return "No"
-    return "Unknown"
+def previous_rows(readme):
+    """The table rows the README has now, by Magento line."""
+    match = COMPATIBILITY.search(readme)
+    rows = {}
+    for row in (match[2].splitlines() if match else []):
+        cells = [cell.strip() for cell in row.strip().strip("|").split("|")]
+        if len(cells) == 4 and re.fullmatch(r"\d+\.\d+\.\d+", cells[0]):
+            rows[cells[0]] = row.strip()
+    return rows
 
 
-def compatibility_block(matrix, results):
+def compatibility_block(matrix, results, previous):
     rows = [
         "| Magento | Patch tested | PHP | Compatible |",
         "| --- | --- | --- | --- |",
     ]
     for line, php in matrix:
         result = results.get(f"{line}-latest", {})
-        installed = result.get("installed") or "-"
-        rows.append(f"| {line} | {installed} | {php} | {compatible_cell(result)} |")
+        status = result.get("status")
+        if status in ("success", "failure"):
+            installed = result.get("installed") or "-"
+            compatible = "Yes" if status == "success" else "No"
+            rows.append(f"| {line} | {installed} | {php} | {compatible} |")
+        else:
+            # A cancelled job or a lost runner tested nothing: keep the last real result.
+            rows.append(previous.get(line, f"| {line} | - | {php} | - |"))
     return "\n" + "\n".join(rows) + "\n"
 
 
@@ -143,7 +150,8 @@ def replace_block(text, pattern, content, name):
 
 def render(readme, matrix, results):
     readme = replace_block(readme, REQUIREMENTS, requirements_block(matrix), "requirements")
-    return replace_block(readme, COMPATIBILITY, compatibility_block(matrix, results), "compatibility")
+    block = compatibility_block(matrix, results, previous_rows(readme))
+    return replace_block(readme, COMPATIBILITY, block, "compatibility")
 
 
 def main(argv=None):
