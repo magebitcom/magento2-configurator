@@ -150,9 +150,10 @@ jobs:
 
   readme:
     name: Update README compatibility table
-    needs: [magento]
+    # compatibility-check keeps Requirements from disagreeing with composer.json.
+    needs: [compatibility-check, magento]
     # A failed basic job skips the matrix: then there is nothing to report.
-    if: ${{ !cancelled() && needs.magento.result != 'skipped' && github.event_name == 'push' && github.ref == 'refs/heads/magebit' }}
+    if: ${{ !cancelled() && needs.compatibility-check.result == 'success' && needs.magento.result != 'skipped' && github.event_name == 'push' && github.ref == 'refs/heads/magebit' }}
     runs-on: ubuntu-latest
     # The environment only serves magebit, so other branches cannot read the key.
     environment: compatibility-table

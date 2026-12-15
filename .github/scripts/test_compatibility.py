@@ -119,7 +119,7 @@ class RenderTest(unittest.TestCase):
             "| --- | --- | --- | --- |\n"
             "| 2.4.6 | 2.4.6-p15 | 8.2 | Yes |\n"
             "| 2.4.9 | 2.4.9 | 8.5 | No |\n"
-            "| 2.4.10 | - | 8.5 | No |\n\n"
+            "| 2.4.10 | - | 8.5 | Unknown |\n\n"
             "<!-- compatibility:end -->",
             self.render(),
         )
@@ -149,10 +149,21 @@ class RenderTest(unittest.TestCase):
         once = self.render()
         self.assertEqual(self.render(readme=once), once)
 
-    def test_no_results_marks_every_line_failing(self):
+    def test_no_results_marks_every_line_unknown(self):
         out = self.render(results={})
-        self.assertIn("| 2.4.6 | - | 8.2 | No |", out)
+        self.assertIn("| 2.4.6 | - | 8.2 | Unknown |", out)
         self.assertNotIn("| Yes |", out)
+        self.assertNotIn("| No |", out)
+
+    def test_failure_before_magento_installed_is_no(self):
+        results = {"2.4.6-latest": {"line": "2.4.6-latest", "php": "8.2", "installed": "", "status": "failure"}}
+        out = compatibility.render(README, [("2.4.6", "8.2")], results)
+        self.assertIn("| 2.4.6 | - | 8.2 | No |", out)
+
+    def test_cancelled_job_is_unknown(self):
+        results = {"2.4.6-latest": {"line": "2.4.6-latest", "php": "8.2", "installed": "2.4.6-p15", "status": "cancelled"}}
+        out = compatibility.render(README, [("2.4.6", "8.2")], results)
+        self.assertIn("| 2.4.6 | 2.4.6-p15 | 8.2 | Unknown |", out)
 
     def test_fails_when_a_marker_is_missing(self):
         with self.assertRaises(compatibility.CompatibilityError):
