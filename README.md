@@ -30,7 +30,6 @@ modernised, self-owned fork under the `Magebit\Configurator` namespace
 
 CI tests every Magento line below on the newest PHP version the line allows,
 and updates this table after every merge into `magebit`.
-"Unknown" means the last run did not finish for that line, so it tested nothing.
 
 <!-- compatibility:start -->
 

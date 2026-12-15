@@ -119,7 +119,7 @@ class RenderTest(unittest.TestCase):
             "| --- | --- | --- | --- |\n"
             "| 2.4.6 | 2.4.6-p15 | 8.2 | Yes |\n"
             "| 2.4.9 | 2.4.9 | 8.5 | No |\n"
-            "| 2.4.10 | - | 8.5 | Unknown |\n\n"
+            "| 2.4.10 | - | 8.5 | - |\n\n"
             "<!-- compatibility:end -->",
             self.render(),
         )
@@ -149,9 +149,9 @@ class RenderTest(unittest.TestCase):
         once = self.render()
         self.assertEqual(self.render(readme=once), once)
 
-    def test_no_results_marks_every_line_unknown(self):
+    def test_line_never_tested_shows_dashes(self):
         out = self.render(results={})
-        self.assertIn("| 2.4.6 | - | 8.2 | Unknown |", out)
+        self.assertIn("| 2.4.6 | - | 8.2 | - |", out)
         self.assertNotIn("| Yes |", out)
         self.assertNotIn("| No |", out)
 
@@ -160,10 +160,30 @@ class RenderTest(unittest.TestCase):
         out = compatibility.render(README, [("2.4.6", "8.2")], results)
         self.assertIn("| 2.4.6 | - | 8.2 | No |", out)
 
-    def test_cancelled_job_is_unknown(self):
-        results = {"2.4.6-latest": {"line": "2.4.6-latest", "php": "8.2", "installed": "2.4.6-p15", "status": "cancelled"}}
-        out = compatibility.render(README, [("2.4.6", "8.2")], results)
-        self.assertIn("| 2.4.6 | 2.4.6-p15 | 8.2 | Unknown |", out)
+    def test_cancelled_job_keeps_the_previous_row(self):
+        results = {"2.4.6-latest": {"line": "2.4.6-latest", "php": "8.2", "installed": "2.4.6-p16", "status": "cancelled"}}
+        out = compatibility.render(self.with_previous_rows(), [("2.4.6", "8.2")], results)
+        self.assertIn("| 2.4.6 | 2.4.6-p15 | 8.2 | Yes |", out)
+        self.assertNotIn("2.4.6-p16", out)
+
+    def test_missing_result_keeps_the_previous_row(self):
+        out = compatibility.render(self.with_previous_rows(), [("2.4.6", "8.2"), ("2.4.7", "8.3")], {})
+        self.assertIn("| 2.4.6 | 2.4.6-p15 | 8.2 | Yes |", out)
+        self.assertIn("| 2.4.7 | 2.4.7-p10 | 8.3 | No |", out)
+
+    def test_new_result_replaces_the_previous_row(self):
+        results = {"2.4.7-latest": {"line": "2.4.7-latest", "php": "8.3", "installed": "2.4.7-p11", "status": "success"}}
+        out = compatibility.render(self.with_previous_rows(), [("2.4.7", "8.3")], results)
+        self.assertIn("| 2.4.7 | 2.4.7-p11 | 8.3 | Yes |", out)
+        self.assertNotIn("2.4.7-p10", out)
+
+    def with_previous_rows(self):
+        return README.replace(
+            "| --- | --- | --- | --- |\n",
+            "| --- | --- | --- | --- |\n"
+            "| 2.4.6 | 2.4.6-p15 | 8.2 | Yes |\n"
+            "| 2.4.7 | 2.4.7-p10 | 8.3 | No |\n",
+        )
 
     def test_fails_when_a_marker_is_missing(self):
         with self.assertRaises(compatibility.CompatibilityError):
