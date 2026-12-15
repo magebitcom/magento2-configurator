@@ -17,12 +17,25 @@ modernised, self-owned fork under the `Magebit\Configurator` namespace
 
 ## Requirements
 
+<!-- requirements:start -->
 - **Magento Open Source / Adobe Commerce 2.4.7 – 2.4.9** (all currently non-EOL)
 - **PHP 8.1 – 8.5** (the union supported across those Magento versions)
+  <!-- requirements:end -->
 - Magento's bundled ImportExport modules (`Magento_ImportExport`,
   `Magento_CatalogImportExport`, `Magento_CustomerImportExport`,
   `Magento_AdvancedPricingImportExport`) — shipped with Magento Open Source,
   used by the product / customer / tiered-price import components
+
+## Compatibility
+
+CI tests every Magento line below on the newest PHP version the line allows,
+and updates this table after every merge into `magebit`.
+"Unknown" means the last run did not finish for that line, so it tested nothing.
+
+<!-- compatibility:start -->
+| Magento | Patch tested | PHP | Compatible |
+| --- | --- | --- | --- |
+<!-- compatibility:end -->
 
 ## What's new in v2
 
